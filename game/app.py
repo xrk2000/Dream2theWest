@@ -27,7 +27,6 @@ from .setmenu import SetMenu
 from .skill_page import SkillPage
 from .skills import default_state, normalize
 from .stages import Stage, create_stages
-from .stages.menus import ABOUT_BACK_RECT as ABOUT_BACK_RECT, HELP_BACK_RECT as HELP_BACK_RECT
 from .world import World
 
 
@@ -559,62 +558,6 @@ class GameApp:
         self.title_msg = text
         self.title_msg_t = ttl
 
-    def handle_title_event(self, e: pygame.event.Event) -> bool:
-        if e.type != pygame.KEYDOWN:
-            return False
-        if e.key in (pygame.K_UP, pygame.K_w):
-            self.menu_sel = (self.menu_sel - 1) % len(ui.MENU_ROWS)
-        elif e.key in (pygame.K_DOWN, pygame.K_s):
-            self.menu_sel = (self.menu_sel + 1) % len(ui.MENU_ROWS)
-        elif e.key in (pygame.K_RETURN, pygame.K_j, pygame.K_SPACE):
-            choice = self.menu_sel
-            if choice == 0:
-                self.to_heroes()
-            elif choice == 1:
-                self._msg("双人模式暂未开放")
-            elif choice == 2:
-                self._msg("成就房间暂未开放")
-            elif choice == 3:
-                self._msg("游戏商城暂未开放")
-            elif choice == 4:
-                self.to_help("title")
-            elif choice == 5:
-                self._msg("游戏推荐暂未开放")
-            elif choice == 6:
-                self.to_about()
-            else:
-                self._quit()
-        elif e.key == pygame.K_c:
-            self.to_slots()
-        elif e.key == pygame.K_F1:
-            self.to_settings()
-        elif e.key == pygame.K_ESCAPE:
-            return False
-        return True
-
-    def handle_slots_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["slots"].handle_event(e)
-
-    def handle_hero_event(self, e: pygame.event.Event) -> bool:
-        if e.type != pygame.KEYDOWN:
-            return False
-        if e.key in (pygame.K_LEFT, pygame.K_a, pygame.K_RIGHT, pygame.K_d):
-            self.hero_sel = 1 - self.hero_sel
-        elif e.key in (pygame.K_RETURN, pygame.K_j):
-            self.open_hero("wukong" if self.hero_sel == 0 else "tangseng")
-        elif e.key == pygame.K_ESCAPE:
-            self.to_title()
-        return True
-
-    def handle_inventory_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["inventory"].handle_event(e)
-
-    def handle_opening_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["opening"].handle_event(e)
-
-    def handle_help_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["help"].handle_event(e)
-
     def close_help(self) -> None:
         """帮助界面的返回按钮 / Esc：关闭覆盖层并回到打开它的界面。"""
         self.help_back_hover = False
@@ -631,23 +574,10 @@ class GameApp:
         else:
             self.to_title()
 
-    def handle_about_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["about"].handle_event(e)
-
     def close_about(self) -> None:
         self.about_back_hover = False
         self._set_hand_cursor(False)
         self.to_title()
-
-    def handle_settings_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["settings"].handle_event(e)
-
-    def handle_skill_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["skills"].handle_event(e)
-
-    def handle_map_event(self, e: pygame.event.Event) -> bool:
-        """兼容入口；真正的逻辑在 MapScene 中实现。"""
-        return self._ensure_map_scene().handle_event(e)
 
     # ---------------------------------------------------------- 暂停/暂停菜单
     def open_pause(self) -> None:
@@ -690,12 +620,6 @@ class GameApp:
         if action is not None:
             self.handle_setmenu_action(action)
         return e.type == pygame.KEYDOWN
-
-    def handle_result_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["result"].handle_event(e)
-
-    def handle_ending_event(self, e: pygame.event.Event) -> bool:
-        return self._stages["ending"].handle_event(e)
 
     # ------------------------------------------------------------------ 更新
     @property

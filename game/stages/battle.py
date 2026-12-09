@@ -49,7 +49,9 @@ class BattleStage(Stage):
             if app.current_stage is not self:
                 return
         if app.battle and not app.paused:
-            app.battle.update(dt, keys, events)
+            # app.update() 已统一处理 QUIT；这里过滤掉再下发，
+            # 防止其滞留在 World 的事件缓存里。
+            app.battle.update(dt, keys, [e for e in events if e.type != pygame.QUIT])
             if app.battle.finished:
                 app.finish_battle()
 

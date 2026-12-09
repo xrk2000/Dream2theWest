@@ -7,7 +7,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from .constants import MAIN_LEVELS, SAVE_DIR, START_LEVEL
+from .constants import SAVE_DIR, START_LEVEL
 from .items import normalize_saved_item
 from .progress import frontier_from_cleared
 
@@ -16,8 +16,6 @@ SAVE_PATH = SAVE_DIR / "slot1.json"
 SETTINGS_PATH = SAVE_DIR / "settings.json"
 SAVE_VERSION = 1
 DEFAULT_SETTINGS = {"muted": False, "music": 0.35, "sfx": 0.6}
-
-MAIN_IDS = MAIN_LEVELS
 
 
 def slot_path(slot: int = 1) -> Path:

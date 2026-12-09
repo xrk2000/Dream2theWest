@@ -21,20 +21,13 @@ class OpeningStage(Stage):
                 return
 
     def handle_event(self, event: pygame.event.Event) -> bool:
-        app = self.app
-        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            # 开场动画本身带一个真实的跳过按钮；本实现同样接受点击该按钮，
-            # 回车/退出键也仍然可以跳过。
-            if app.opening is not None and ui.OPENING_SKIP_RECT.collidepoint(event.pos):
-                app.opening.skip()
-                app.opening = None
-                app.to_map()
-                return True
-            return False
+        # 指针点击统一由基类分发到 click()（点击跳过按钮或任意处
+        # 均合成回车跳过）；这里只处理键盘：任意按键跳过开场。
+        # 跳过时停止开场音乐，发出“开场结束”事件并移除自身；
+        # 此过程不写存档，收到开场结束事件后进入地图。
         if event.type != pygame.KEYDOWN:
             return False
-        # 跳过开场：停止开场音乐，发出“开场结束”事件并移除自身。
-        # 此过程不写存档；收到开场结束事件后进入地图。
+        app = self.app
         if app.opening is not None:
             app.opening.skip()
         app.opening = None

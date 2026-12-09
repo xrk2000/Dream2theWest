@@ -24,9 +24,6 @@ from .projectile import RIGHT_AUTHORED_FX, Projectile, fx_scale_pair
 from .sprites import DamageNumber, Drop, FloatingText, GogoHud, Spawner, Thorn, WaterStrip
 from . import tang
 
-DAMAGE_CLIP = {"pnum": "pnum", "hurtnum": "hurtnum", "bnum": "bnum",
-               "bunum": "bunum", "bulnum": "bulnum"}
-
 # 药品掉落（小型/大型生命药、小型法力药）：
 # kind -> (图标, 名义回复量, 飘字类型)。回复量是固定的 100/200/100，
 # 不是最大生命/法力的百分比；即使最大生命/法力上限把实际回复

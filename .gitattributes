@@ -1,0 +1,6 @@
+# 统一换行符，避免 Windows 上 LF/CRLF 反复转换产生噪音 diff
+* text=auto
+*.py text eol=lf
+*.json text eol=lf
+*.md text eol=lf
+*.bat text eol=crlf
