@@ -23,7 +23,7 @@ import pygame
 from .assets import Assets
 
 if TYPE_CHECKING:                        # pragma: no cover - typing only
-    from .entities import Monster
+    from .enemies import Monster
 
 # 血条挂在全局界面坐标 (450, 50) 处，即屏幕顶部偏中的位置。
 BOSS_BAR_ORIGIN = (450.0, 50.0)

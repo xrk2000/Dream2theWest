@@ -18,7 +18,7 @@ import pygame
 
 from . import ui
 from .constants import WIDTH
-from .entities import hero_stats
+from .player import hero_stats
 from .items import (MAX_BAG, appearance_id, bonuses, can_equip, exchange_catalog,
                     item_gongxun, item_icon, item_value, quality_color,
                     roll_exchange, sell_price)

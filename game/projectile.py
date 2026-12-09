@@ -24,6 +24,14 @@ from .constants import HitKey, next_hit_ns
 RIGHT_AUTHORED_FX = {"hit10_pre", "hit10_flush"}
 
 
+def fx_scale_pair(value) -> tuple[float, float]:
+    """接受旧的统一缩放值，或 (x,y) 二元组（特效子弹使用）。"""
+    if isinstance(value, (tuple, list)):
+        return float(value[0]), float(value[1])
+    scale = float(value)
+    return scale, scale
+
+
 class Projectile:
     def __init__(self, x: float, y: float, vx: float, vy: float, damage: float,
                  owner: str, kind: str, attack_id: int, clip_name: str = "",

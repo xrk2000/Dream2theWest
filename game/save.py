@@ -7,8 +7,9 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from .constants import START_LEVEL, SAVE_DIR
+from .constants import MAIN_LEVELS, SAVE_DIR, START_LEVEL
 from .items import normalize_saved_item
+from .progress import frontier_from_cleared
 
 SAVE_SLOTS = 3
 SAVE_PATH = SAVE_DIR / "slot1.json"
@@ -16,21 +17,7 @@ SETTINGS_PATH = SAVE_DIR / "settings.json"
 SAVE_VERSION = 1
 DEFAULT_SETTINGS = {"muted": False, "music": 0.35, "sfx": 0.6}
 
-# 进度记录的是“最前沿”的关卡（当前大关与当前小关），而不是“所有已通关的关卡”。
-# 把它一起存进存档，重玩旧关卡时才不会让进度高亮倒退。
-# 旧存档里只有已通关列表时，交给 frontier_from_cleared 换算出前沿位置。
-MAIN_IDS = ["1-1", "1-2", "1-3", "2-1", "2-2", "2-3",
-            "3-1", "3-2", "3-3", "4-1"]
-
-
-def frontier_from_cleared(cleared) -> tuple[int, int]:
-    """把旧存档里的已通关关卡列表换算成进度前沿（大关、小关）。"""
-    done = set(cleared or ())
-    for lid in MAIN_IDS:
-        if lid not in done:
-            stage, level = lid.split("-")
-            return int(stage), int(level)
-    return 4, 1
+MAIN_IDS = MAIN_LEVELS
 
 
 def slot_path(slot: int = 1) -> Path:

@@ -12,29 +12,23 @@ from .assets import Assets
 from .backpack import Backpack
 from .constants import (ASSETS_DIR, FPS, HEIGHT, MAIN_LEVELS, TITLE, WIDTH)
 from .cover_scene import CoverScene
-from .entities import hero_stats
 from .hero_select import HeroSelectScene
-from .items import MAX_BAG
 from .level import load_level
 from .loading import LoadingView, load_assets_with_loading
 from .map_scene import MapScene
 from .menu_data import (HERO_SLOT, ROLE_TO_HERO, SLOT_DOUBLE,
                         SLOT_TANGSENG, SLOT_WUKONG)
 from .narration import NARRATION, Narration
-from .save import (default_player, delete_save, frontier_from_cleared, list_saves,
-                   load_save, load_settings, new_save, update_player_from_save,
-                   write_save, write_settings)
+from .player import hero_stats
+from .progress import campaign_progress, collect_battle_rewards, record_clear
+from .save import (default_player, load_save, load_settings, new_save,
+                   update_player_from_save, write_save)
 from .setmenu import SetMenu
 from .skill_page import SkillPage
-from .skills import active_cost, default_state, normalize, passive_cost
+from .skills import default_state, normalize
+from .stages import Stage, create_stages
+from .stages.menus import ABOUT_BACK_RECT as ABOUT_BACK_RECT, HELP_BACK_RECT as HELP_BACK_RECT
 from .world import World
-
-
-# 帮助界面返回按钮的命中区域：按素材在界面上的实际摆放尺寸与位置量得
-# 矩形约为 (842,10)-(934,51)，这里直接沿用精确值，以保证点击反馈与看到的一致；
-# 早期实现用过的 824,0,118,60 只是刻意放宽的兜底区域，容易把周边元素也误判为点击。
-HELP_BACK_RECT = pygame.Rect(842, 10, 92, 41)
-ABOUT_BACK_RECT = pygame.Rect(806, 506, 134, 76)
 
 
 class GameApp:
@@ -75,6 +69,7 @@ class GameApp:
         self.assets.sfx_volume = float(self.settings.get("sfx", 0.6))
         self.assets.play_music(self.assets.music_volume, "begin")
         self.settings_sel = 0
+        self._stages = create_stages(self)
         self.state = "title"
         self.title_t = 0.0
         self.menu_sel = 0
@@ -186,64 +181,10 @@ class GameApp:
 
     def save_clear(self) -> None:
         assert self.battle is not None
-        p = self.battle.player
         data = self.save_data or new_save(self.slot)
-        lid = self.battle.level.id
-        data["hero"] = p.hero
-        data["level_id"] = lid
-        data["cleared"] = True
-        # 先把当前进度边界读出来，再把这次通关记录写入 ``cleared_levels``：
-        # 只有通关当前边界关卡才会推进进度。
-        cur_stage, cur_level = self.progress
-        cleared = list(data.get("cleared_levels", []))
-        if lid not in cleared:
-            cleared.append(lid)
-        data["cleared_levels"] = cleared
-        # 通关结算的进度推进规则：只有通关当前边界关卡才会
-        # 推进大关与小关进度；重打已通关的旧关卡不会改变任何进度。
-        # 第 4 大关最高只到 4-1。
-        if lid in MAIN_LEVELS:
-            try:
-                stage, level = (int(x) for x in lid.split("-"))
-            except ValueError:
-                stage = level = 0
-            if stage == cur_stage:
-                if cur_stage <= 3 and level == cur_level:
-                    if level == 3:
-                        cur_stage, cur_level = cur_stage + 1, 1
-                    elif level < 3:
-                        cur_level += 1
-                elif cur_stage == 4:
-                    cur_level = 1
-        data["cur_stage"] = cur_stage
-        data["cur_level"] = cur_level
-        # 拾取时已经把物品追加到实时背包列表（容量也在那里检查过）；
-        # 这里保留同一列表引用，不能悄悄丢弃超出容量的物品。
-        data["inventory"] = list(getattr(self.battle, "inventory",
-                                        data.get("inventory", [])))[:MAX_BAG]
-        # 吸收魂时已经把魂值记到实时存档字典里
-        # （读取的是实时背包对象里的魂值字段），
-        # 只有本场战斗没有拿到这个实时字典时才在这里补加 soul_gain。
-        soul_gain = int(getattr(self.battle, "soul_gain", 0))
-        live_soul = getattr(self.battle, "soul_data", None)
-        if live_soul is None or live_soul is not data:
-            data["soul"] = int(data.get("soul", 0)) + soul_gain
-        data["gongxun"] = int(data.get("gongxun", 0)) + int(self.battle.gongxun)
-        self.battle.soul_gain = 0
-        self.battle.gongxun = 0
-        data["player"] = {
-            "hero": p.hero,
-            "equipment": p.equipment,
-            "skills": p.skills,
-            "level": p.level_no,
-            "exp": p.exp,
-            "hp": p.max_hp,
-            "max_hp": p.max_hp,
-            "mp": p.max_mp,
-            "max_mp": p.max_mp,
-        }
-        write_save(data, slot=self.slot)
+        record_clear(data, self.battle)
         self.save_data = data
+        write_save(data, slot=self.slot)
         self.has_save = True
 
     def _bank_battle_currency(self) -> None:
@@ -259,14 +200,7 @@ class GameApp:
         if sync is not None:
             sync()
         data = self.save_data or new_save(self.slot)
-        soul = int(getattr(self.battle, "soul_gain", 0))
-        merit = int(getattr(self.battle, "gongxun", 0))
-        live_soul = getattr(self.battle, "soul_data", None)
-        if live_soul is None or live_soul is not data:
-            data["soul"] = int(data.get("soul", 0)) + soul
-        data["gongxun"] = int(data.get("gongxun", 0)) + merit
-        self.battle.soul_gain = 0
-        self.battle.gongxun = 0
+        collect_battle_rewards(data, self.battle)
         self.save_data = data
         write_save(data, slot=self.slot)
 
@@ -584,18 +518,7 @@ class GameApp:
     @property
     def progress(self) -> tuple[int, int]:
         """当前进度边界：大关与小关（均从 1 开始计数）。"""
-        data = self.save_data or {}
-        try:
-            stage = int(data.get("cur_stage", 0))
-            level = int(data.get("cur_level", 0))
-        except (TypeError, ValueError):
-            stage, level = 0, 0
-        if 1 <= stage <= 4 and 1 <= level <= 3:
-            # 若已通关集合比记录的进度边界更靠前，则自动修正进度
-            # （兼容早期工具或手工修改过的存档）。
-            derived = frontier_from_cleared(data.get("cleared_levels", []))
-            return max((stage, level), derived)
-        return frontier_from_cleared(data.get("cleared_levels", []))
+        return campaign_progress(self.save_data or {})
 
     def is_level_unlocked(self, level_id: str) -> bool:
         if level_id == "arena":
@@ -611,20 +534,7 @@ class GameApp:
 
     def new_game_for_hero(self, hero: str, slot: int | None = None) -> None:
         self.slot = slot or HERO_SLOT[hero]
-        data = new_save(self.slot)
-        data["hero"] = hero
-        level = max(1, int(self.start_level or 1))
-        stats = hero_stats(hero, level)
-        # 新建角色时背包与技能状态都为空、技能学习标记全为 0，
-        # 因此不要发放初始装备。
-        data["inventory"] = []
-        data["player"] = {
-            "hero": hero, "equipment": {},
-            "skills": default_state(hero),
-            "level": level, "exp": 0,
-            "hp": stats["max_hp"], "max_hp": stats["max_hp"],
-            "mp": stats["max_mp"], "max_mp": stats["max_mp"],
-        }
+        data = self._new_save_for_hero(hero, self.slot)
         write_save(data, slot=self.slot)
         self.save_data = data
         self.has_save = True
@@ -683,37 +593,7 @@ class GameApp:
         return True
 
     def handle_slots_event(self, e: pygame.event.Event) -> bool:
-        if e.type != pygame.KEYDOWN:
-            return False
-        if e.key in (pygame.K_UP, pygame.K_w):
-            self.slot_sel = (self.slot_sel - 1) % 3
-        elif e.key in (pygame.K_DOWN, pygame.K_s):
-            self.slot_sel = (self.slot_sel + 1) % 3
-        elif e.key in (pygame.K_1, pygame.K_2, pygame.K_3):
-            self.slot_sel = e.key - pygame.K_1
-        elif e.key in (pygame.K_RETURN, pygame.K_j):
-            slot = self.slot_sel + 1
-            if slot == 3:
-                self._msg("双人战役暂未开放，可在地图进入竞技场", 2.0)
-                return True
-            data = load_save(slot=slot)
-            if data is None:
-                hero = "tangseng" if slot == 1 else "wukong"
-                self.new_game_for_hero(hero, slot)
-                self.to_opening()
-                return True
-            self.slot = slot
-            self.save_data = data
-            self.has_save = True
-            self.to_map()
-        elif e.key in (pygame.K_DELETE, pygame.K_BACKSPACE):
-            delete_save(self.slot_sel + 1)
-            if self.slot == self.slot_sel + 1:
-                self.save_data = None
-                self.has_save = False
-        elif e.key == pygame.K_ESCAPE:
-            self.to_title()
-        return True
+        return self._stages["slots"].handle_event(e)
 
     def handle_hero_event(self, e: pygame.event.Event) -> bool:
         if e.type != pygame.KEYDOWN:
@@ -727,32 +607,13 @@ class GameApp:
         return True
 
     def handle_inventory_event(self, e: pygame.event.Event) -> bool:
-        return self.backpack.handle_event(e)
+        return self._stages["inventory"].handle_event(e)
 
     def handle_opening_event(self, e: pygame.event.Event) -> bool:
-        if e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
-            # 开场动画本身带一个真实的跳过按钮；本实现同样接受点击该按钮，
-            # 回车/退出键也仍然可以跳过。
-            if self.opening is not None and ui.OPENING_SKIP_RECT.collidepoint(e.pos):
-                self.opening.skip()
-                self.opening = None
-                self.to_map()
-                return True
-            return False
-        if e.type != pygame.KEYDOWN:
-            return False
-        # 跳过开场：停止开场音乐，发出“开场结束”事件并移除自身。
-        # 此过程不写存档；收到开场结束事件后进入地图。
-        if self.opening is not None:
-            self.opening.skip()
-        self.opening = None
-        self.to_map()
-        return True
+        return self._stages["opening"].handle_event(e)
 
     def handle_help_event(self, e: pygame.event.Event) -> bool:
-        if e.type == pygame.KEYDOWN and e.key in (pygame.K_ESCAPE, pygame.K_RETURN):
-            self.close_help()
-        return True
+        return self._stages["help"].handle_event(e)
 
     def close_help(self) -> None:
         """帮助界面的返回按钮 / Esc：关闭覆盖层并回到打开它的界面。"""
@@ -771,9 +632,7 @@ class GameApp:
             self.to_title()
 
     def handle_about_event(self, e: pygame.event.Event) -> bool:
-        if e.type == pygame.KEYDOWN and e.key in (pygame.K_ESCAPE, pygame.K_RETURN):
-            self.close_about()
-        return True
+        return self._stages["about"].handle_event(e)
 
     def close_about(self) -> None:
         self.about_back_hover = False
@@ -781,42 +640,10 @@ class GameApp:
         self.to_title()
 
     def handle_settings_event(self, e: pygame.event.Event) -> bool:
-        if e.type != pygame.KEYDOWN:
-            return False
-        if e.key == pygame.K_ESCAPE:
-            self.to_title()
-            return True
-        if e.key in (pygame.K_UP, pygame.K_w):
-            self.settings_sel = (self.settings_sel - 1) % 4
-        elif e.key in (pygame.K_DOWN, pygame.K_s):
-            self.settings_sel = (self.settings_sel + 1) % 4
-        elif e.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
-            delta = -0.05 if e.key in (pygame.K_LEFT, pygame.K_a) else 0.05
-            if self.settings_sel == 1:
-                self.settings["music"] = max(0.0, min(1.0, float(self.settings["music"]) + delta))
-                self.assets.music_volume = self.settings["music"]
-                self.assets.play_music(self.assets.music_volume, self.assets.current_music)
-            elif self.settings_sel == 2:
-                self.settings["sfx"] = max(0.0, min(1.0, float(self.settings["sfx"]) + delta))
-                self.assets.sfx_volume = self.settings["sfx"]
-            elif self.settings_sel == 0:
-                self.settings["muted"] = not self.settings["muted"]
-                self.assets.set_muted(self.settings["muted"])
-            write_settings(self.settings)
-        elif e.key in (pygame.K_RETURN, pygame.K_j):
-            if self.settings_sel == 0:
-                self.settings["muted"] = not self.settings["muted"]
-                self.assets.set_muted(self.settings["muted"])
-                write_settings(self.settings)
-            elif self.settings_sel == 3:
-                self.to_title()
-        return True
+        return self._stages["settings"].handle_event(e)
 
     def handle_skill_event(self, e: pygame.event.Event) -> bool:
-        """技能页的键盘处理部分；鼠标事件由 handle_mouse 分发。"""
-        if self.skill_page is None:
-            return False
-        return self.skill_page.handle_key(e)
+        return self._stages["skills"].handle_event(e)
 
     def handle_map_event(self, e: pygame.event.Event) -> bool:
         """兼容入口；真正的逻辑在 MapScene 中实现。"""
@@ -865,221 +692,30 @@ class GameApp:
         return e.type == pygame.KEYDOWN
 
     def handle_result_event(self, e: pygame.event.Event) -> bool:
-        if e.type != pygame.KEYDOWN:
-            return False
-        if self.result_won:
-            if e.key in (pygame.K_RETURN, pygame.K_ESCAPE):
-                self.to_map()
-            return True
-        if e.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP,
-                     pygame.K_DOWN, pygame.K_a, pygame.K_d,
-                     pygame.K_w, pygame.K_s):
-            self.result_keyboard_focus = True
-        if e.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_a, pygame.K_d):
-            self.result_sel = 1 - self.result_sel
-        elif e.key == pygame.K_r:
-            self.start_battle(update_player_from_save(self.save_data),
-                              level_id=self.level_id)
-        elif e.key == pygame.K_RETURN:
-            if self.result_sel == 0:
-                # T15 A-11：“重新挑战”固定重开当前关，不复用上一次的 level_id
-                self.start_battle(update_player_from_save(self.save_data),
-                                  level_id=self.level_id)
-            else:
-                self.to_map()
-        elif e.key == pygame.K_ESCAPE:
-            self.to_map()
-        return True
+        return self._stages["result"].handle_event(e)
 
     def handle_ending_event(self, e: pygame.event.Event) -> bool:
-        """结束动画播完后进入选关地图。
-
-        结束画面没有跳过按钮：播放约 50 秒（1205 帧）后会自动
-        发出“关卡完成”事件。本实现出于玩家操作便利保留任意键跳过，
-        但跳过后仍然回到地图，不会回到标题界面。
-        """
-        if e.type == pygame.KEYDOWN:
-            if self.ending is not None:
-                self.ending.skip()
-            self.ending_done = True
-            self.ending = None
-            self.to_map()
-        return True
+        return self._stages["ending"].handle_event(e)
 
     # ------------------------------------------------------------------ 更新
+    @property
+    def current_stage(self) -> Stage:
+        return self._stages[self.state]
+
     def update(self, dt: float, keys, events) -> None:
+        for event in events:
+            if event.type == pygame.QUIT:
+                self._quit()
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+                try:
+                    pygame.display.toggle_fullscreen()
+                except pygame.error:
+                    pass
         if self.state != "battle":
             self.title_msg_t = max(0.0, self.title_msg_t - dt)
             if self.title_msg_t <= 0:
                 self.title_msg = ""
-        if self.state == "title":
-            self.title_t += dt
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.cover.handle_key(e)
-                if self.state != "title":
-                    break
-            return
-
-        if self.state == "slots":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_slots_event(e)
-            return
-
-        if self.state == "heroes":
-            if self.hero_select is None:
-                self.to_title()
-                return
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                if self.hero_select is None:
-                    break
-                self.hero_select.handle_key(e)
-            return
-
-        if self.state == "help":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_help_event(e)
-            return
-
-        if self.state == "about":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_about_event(e)
-            return
-
-        if self.state == "settings":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_settings_event(e)
-            return
-
-        if self.state == "opening":
-            if self.opening is not None:
-                self.opening.update(dt)
-                if self.opening.finished:
-                    # 开场播放结束会发出“开场结束”事件，且从不写存档；
-                    # 本次会话的已看标记在 to_opening() 里就已设置。
-                    self.opening = None
-                    self.to_map()
-                    return
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_opening_event(e)
-                if self.state != "opening":
-                    break
-            return
-
-        if self.state == "skills":
-            if self.skill_page is not None:
-                self.skill_page.update(dt)
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_skill_event(e)
-                if self.state != "skills":
-                    break
-            return
-
-        if self.state == "inventory":
-            self.backpack.update(dt)
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_inventory_event(e)
-            return
-
-        if self.state == "map":
-            scene = self._ensure_map_scene()
-            scene.update(dt)
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                if self._pointer_locked and e.type in (pygame.MOUSEBUTTONDOWN,
-                                                       pygame.MOUSEBUTTONUP):
-                    # 失败面板/结算面板的那一下点击不穿透到选关节点（T15 A-11）
-                    continue
-                scene.handle_event(e)
-                if self.state != "map":
-                    break
-            self._pointer_locked = False
-            return
-
-        if self.state == "arena":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-                    self.to_map()
-                elif self.arena and self.arena.finished and e.type == pygame.KEYDOWN and e.key in (pygame.K_RETURN, pygame.K_j):
-                    self.to_map()
-            if self.arena:
-                self.arena.update(dt, keys, [e for e in events if e.type != pygame.QUIT])
-            return
-
-        if self.state == "battle":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                if self.setmenu.active:
-                    action = self.setmenu.handle_key(e) if e.type == pygame.KEYDOWN else None
-                    if action is not None:
-                        self.handle_setmenu_action(action)
-                        if self.state != "battle":
-                            break
-                    continue
-                if self.paused:
-                    if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-                        self.paused = False
-                    continue
-                if e.type == pygame.KEYDOWN and e.key == pygame.K_ESCAPE:
-                    self.open_pause()          # 本实现新增的便捷入口：按 Esc 打开暂停菜单
-                elif e.type == pygame.KEYDOWN and e.key == pygame.K_m:
-                    self.assets.toggle_mute()
-                elif e.type == pygame.KEYDOWN and e.key == pygame.K_c:
-                    self.to_inventory("battle")
-                elif e.type == pygame.KEYDOWN and e.key == pygame.K_v:
-                    self.to_skill_shop("battle")
-            if not self.paused and self.battle:
-                self.battle.update(dt, keys, [e for e in events if e.type != pygame.QUIT])
-                if self.battle.finished:
-                    self.finish_battle()
-            return
-
-        if self.state == "ending":
-            if self.ending is not None:
-                self.ending.update(dt)
-                if self.ending.finished:
-                    # 结束画面播到最后一帧会自动走完：先销毁结束画面，
-                    # 再进入关卡完成流程并切到选关地图。
-                    # 这个切换不需要玩家按键。
-                    self.ending_done = True
-                    self.ending = None
-                    self.to_map()
-                    return
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_ending_event(e)
-                if self.state != "ending":
-                    break
-            return
-
-        if self.state == "result":
-            for e in events:
-                if e.type == pygame.QUIT:
-                    self._quit()
-                self.handle_result_event(e)
-            return
+        self.current_stage.update(dt, keys, events)
 
     def _quit(self) -> None:
         if self.battle is not None:
@@ -1097,122 +733,7 @@ class GameApp:
 
     # ------------------------------------------------------------------ 鼠标
     def handle_mouse(self, event: pygame.event.Event) -> None:
-        """为全屏面板提供鼠标操作支持。
-
-        ``inventory`` 交给 :class:`Backpack` 处理，它同时需要鼠标移动和
-        点击事件；其他界面只关心点击。
-        """
-        if self.state == "skills":
-            if self.skill_page is not None:
-                self.skill_page.handle_mouse(event)
-            return
-        if self.state == "inventory":
-            self.backpack.handle_mouse(event)
-            return
-        if self.state == "title":
-            self.cover.handle_mouse(event)
-            return
-        if self.state == "heroes":
-            if self.hero_select is not None:
-                self.hero_select.handle_mouse(event)
-            return
-        if self.state == "help":
-            if event.type == pygame.MOUSEMOTION:
-                self.help_back_hover = HELP_BACK_RECT.collidepoint(event.pos)
-                self._set_hand_cursor(self.help_back_hover)
-            elif (event.type == pygame.MOUSEBUTTONDOWN
-                  and getattr(event, "button", 1) == 1
-                  and HELP_BACK_RECT.collidepoint(event.pos)):
-                self.close_help()
-            return
-        if self.state == "about":
-            if event.type == pygame.MOUSEMOTION:
-                self.about_back_hover = ABOUT_BACK_RECT.collidepoint(event.pos)
-                self._set_hand_cursor(self.about_back_hover)
-            elif (event.type == pygame.MOUSEBUTTONDOWN
-                  and getattr(event, "button", 1) == 1
-                  and ABOUT_BACK_RECT.collidepoint(event.pos)):
-                self.close_about()
-            return
-        if (self.state == "battle" and self.setmenu.active):
-            action = self.setmenu.handle(event)
-            if event.type == pygame.MOUSEMOTION:
-                self._set_hand_cursor(self.setmenu.hit_test(event.pos) is not None)
-            if action is not None:
-                self.handle_setmenu_action(action)
-            return
-        if (self.state == "battle" and not self.paused
-                and event.type == pygame.MOUSEMOTION):
-            if self.battle:
-                self.battle.hud.set_mouse_pos(event.pos)
-            hover = self.battle.hud.hit_test(event.pos) if self.battle else None
-            self._set_hand_cursor(hover is not None)
-            return
-        if (self.state == "result" and not self.result_won
-                and event.type == pygame.MOUSEMOTION):
-            # 纯鼠标操作时隐藏键盘焦点框；下一次按 WASD/方向键时会重新出现
-            # （见 handle_result_event）。
-            self.result_keyboard_focus = False
-            return
-        if event.type != pygame.MOUSEBUTTONDOWN:
-            return
-        if getattr(event, "button", 1) != 1:
-            return
-        pos = event.pos
-        x, y = pos
-        if self.state == "slots":
-            for i in range(3):
-                ry = 120 + i * 125
-                if 180 <= x <= 760 and ry <= y <= ry + 100:
-                    self.slot_sel = i
-                    self.handle_slots_event(pygame.event.Event(
-                        pygame.KEYDOWN, key=pygame.K_RETURN))
-                    return
-        elif self.state == "opening":
-            self.handle_opening_event(pygame.event.Event(
-                pygame.KEYDOWN, key=pygame.K_RETURN))
-        elif self.state == "ending":
-            self.handle_ending_event(pygame.event.Event(
-                pygame.KEYDOWN, key=pygame.K_RETURN))
-        elif self.state == "battle" and self.paused:
-            # 兼容旧工具的兜底路径：它们会直接设置 ``paused``；
-            # 真正的暂停输入走上面的暂停菜单。
-            if pygame.Rect(578, 86, 40, 40).collidepoint(pos):
-                self.close_pause()
-                return
-        elif self.state == "battle":
-            if self.battle:
-                self.battle.hud.set_mouse_pos(pos)
-            action = self.battle.hud.hit_test(pos) if self.battle else None
-            if action == "study":
-                self.to_skill_shop("battle")
-                return
-            if action == "bag":
-                self.to_inventory("battle")
-                return
-            if action == "set":
-                # 战斗界面的设置按钮会打开暂停菜单并冻结战斗；
-                # 它是覆盖层，不是场景切换。
-                self.open_pause()
-                return
-        elif self.state == "result" and not self.result_won:
-            # T15 A-11：命中区与绘制同源（result_button_rects），且点击被面板消费。
-            self.result_keyboard_focus = False
-            index = self.hit_test_result(pos)
-            if index is None:
-                return
-            self.result_sel = index
-            self.handle_result_event(pygame.event.Event(
-                pygame.KEYDOWN, key=pygame.K_RETURN))
-            self._pointer_locked = True
-        elif self.state == "settings":
-            for i in range(4):
-                ry = 140 + i * 66
-                if 230 <= x <= 710 and ry <= y <= ry + 46:
-                    self.settings_sel = i
-                    self.handle_settings_event(pygame.event.Event(
-                        pygame.KEYDOWN, key=pygame.K_RETURN))
-                    return
+        self.current_stage.handle_mouse(event)
 
     def _stats_view(self) -> dict:
         data = self.save_data or {}
@@ -1251,91 +772,17 @@ class GameApp:
     # ------------------------------------------------------------------ 绘制
     def draw(self) -> None:
         self.screen.fill((0, 0, 0))
-        if self.state == "title":
-            self.cover.draw(self.screen)
-            if self.title_msg:
-                ui.draw_text(self.screen, self.assets.font(16, bold=True), self.title_msg,
-                             (WIDTH // 2, 520), (245, 210, 120), anchor="center")
-        elif self.state == "slots":
-            ui.draw_slots(self.screen, self.assets, self.slot_sel, list_saves())
-            if self.title_msg:
-                ui.draw_text(self.screen, self.assets.font(15, bold=True), self.title_msg,
-                             (WIDTH // 2, 520), (245, 210, 120), anchor="center")
-        elif self.state == "heroes":
-            if self.hero_select is not None:
-                self.hero_select.draw(self.screen)
-        elif self.state == "opening":
-            if self.opening is not None:
-                self.opening.draw(self.screen)
-                ui.draw_opening_skip_button(self.screen, self.assets)
-            else:
-                ui.draw_opening(self.screen, self.assets,
-                                (self.save_data or {}).get("hero", "wukong"),
-                                self.opening_page)
-        elif self.state == "settings":
-            ui.draw_settings(self.screen, self.assets, self.settings_sel, self.settings)
-        elif self.state == "help":
-            ui.draw_help(self.screen, self.assets, self.help_back_hover)
-        elif self.state == "about":
-            ui.draw_about(self.screen, self.assets, self.about_back_hover)
-        elif self.state == "inventory":
-            if self.battle is not None and self.menu_back == "battle":
-                self.battle.draw(self.screen)
-            self.backpack.draw(self.screen)
-        elif self.state == "skills":
-            if self.skill_page is not None:
-                self.skill_page.draw(self.screen)
-            else:
-                # 旧存档或状态切换不完整时的兜底：直接内联绘制技能商店。
-                data = self.save_data or {}
-                hero = data.get("hero", "wukong")
-                ui.draw_skill_shop(self.screen, self.assets, hero,
-                                   normalize(hero, data.get("player", {}).get("skills")),
-                                   int(data.get("soul", 0)), self.skill_sel,
-                                   self.skill_msg, self.skill_tab)
-        elif self.state == "map":
-            self._ensure_map_scene().draw(self.screen)
-        elif self.state == "battle":
-            if self.battle:
-                self.battle.draw(self.screen)
-            if self.setmenu.active:
-                self.setmenu.draw(self.screen)
-        elif self.state == "arena":
-            if self.arena:
-                self.arena.draw(self.screen)
-                ui.draw_arena_hud(self.screen, self.assets, self.arena)
-        elif self.state == "result":
-            if self.battle:
-                self.battle.draw(self.screen)
-            ui.draw_result(self.screen, self.assets, self.result_won,
-                           self.battle.player if self.battle else None,
-                           self.title_t, self.result_sel,
-                           self.result_keyboard_focus)
-        elif self.state == "ending":
-            if self.ending is not None:
-                self.ending.draw(self.screen)
-            else:
-                # 仅在结局素材缺失时使用的兜底：退化为纯代码绘制结局画面。
-                ui.draw_ending(self.screen, self.assets,
-                               (self.save_data or {}).get("hero", "wukong"))
+        self.current_stage.draw(self.screen)
 
     # ------------------------------------------------------------------ 主循环
     def run(self) -> None:
         accumulator = 0.0
         step = 1.0 / FPS
+        pending_events = []
         while True:
             frame_dt = min(self.clock.tick(FPS) / 1000.0, 0.10)
             accumulator += frame_dt
-            pending_events = pygame.event.get()
-            for event in pending_events:
-                if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
-                    try:
-                        pygame.display.toggle_fullscreen()
-                    except pygame.error:
-                        pass
-                elif event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP,
-                                    pygame.MOUSEMOTION):
-                    self.handle_mouse(event)
+            pending_events.extend(pygame.event.get())
             keys = pygame.key.get_pressed()
             steps = 0
             while accumulator >= step and steps < 5:

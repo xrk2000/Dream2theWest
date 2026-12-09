@@ -26,7 +26,7 @@ import pygame
 from .assets import Assets, glyph_supported
 from .constants import (COLOR_EXP, COLOR_GOLD, COLOR_HP, COLOR_MP, COLOR_WHITE,
                         HEIGHT, WIDTH)
-from .entities import MONSTER_STATS
+from .enemies import MONSTER_STATS
 from .items import ITEMS, sell_price
 from .skills import SKILLS, normalize, passive_cost
 from . import map_data
@@ -56,6 +56,8 @@ def _fallback_font(font: pygame.font.Font) -> pygame.font.Font:
                 f = pygame.font.Font(path, size)
                 if bold:
                     f.set_bold(True)
+                if not _FALLBACK_FONTS:
+                    pygame.register_quit(_FALLBACK_FONTS.clear)
                 _FALLBACK_FONTS[key] = f
                 return f
             except Exception:

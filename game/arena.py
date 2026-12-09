@@ -10,14 +10,13 @@ import pygame
 
 from . import tang
 from .assets import Assets
-from .entities import Hit, Player
+from .combat import Hit
+from .constants import LOGIC_DT
+from .player import Player
 from .gxp_fx import GxpEffect
 from .items import starter_items
 from .level import load_level
-from .projectile import Projectile
-from .world import RIGHT_AUTHORED_FX, fx_scale_pair
-
-LOGIC_DT = 1.0 / 24.0
+from .projectile import RIGHT_AUTHORED_FX, Projectile, fx_scale_pair
 
 
 class P2Keys:

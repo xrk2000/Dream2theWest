@@ -32,11 +32,14 @@ def glyph_supported(font: pygame.font.Font, ch: str) -> bool:
         return _GLYPH_CACHE[key]
     fid = id(font)
     if fid not in _NOTDEF_CACHE:
+        if not _NOTDEF_CACHE:
+            pygame.register_quit(_GLYPH_CACHE.clear)
+            pygame.register_quit(_NOTDEF_CACHE.clear)
         ref = font.render("\ue000", True, (255, 255, 255))
-        _NOTDEF_CACHE[fid] = (ref.get_size(), pygame.image.tostring(ref, "RGBA"))
+        _NOTDEF_CACHE[fid] = (ref.get_size(), pygame.image.tobytes(ref, "RGBA"))
     ref_size, ref_data = _NOTDEF_CACHE[fid]
     surf = font.render(ch, True, (255, 255, 255))
-    ok = surf.get_size() != ref_size or pygame.image.tostring(surf, "RGBA") != ref_data
+    ok = surf.get_size() != ref_size or pygame.image.tobytes(surf, "RGBA") != ref_data
     _GLYPH_CACHE[key] = ok
     return ok
 

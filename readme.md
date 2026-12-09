@@ -65,6 +65,24 @@
 
 游戏内按 `F11` 可切换全屏。
 
+## 代码结构
+
+| 模块 | 职责 |
+| --- | --- |
+| `main.py`、`game/app.py` | 解析启动参数、初始化资源、切换场景，驱动 60 Hz 应用更新 |
+| `game/stages/` | 注册活动场景，按菜单、战役和战斗组织输入、更新与绘制 |
+| `game/level.py`、`game/world.py` | 从 JSON 加载关卡，按 24 Hz 推进刷怪、战斗和关卡机关 |
+| `game/player.py`、`game/enemies.py` | 管理英雄与敌人的动作、状态和绘制 |
+| `game/physics.py`、`game/combat.py`、`game/sprites.py` | 处理地形碰撞、攻击窗口和场景物件 |
+| `game/progress.py`、`game/save.py` | 计算解锁进度与战斗收益，读写三个 JSON 存档槽 |
+
+添加场景时，在 `game/stages/` 中实现相应的输入、更新与绘制方法，再在
+`create_stages()` 中注册。准备好素材后，可在项目根目录运行回归测试。
+
+```powershell
+python -m unittest discover -s tests -v
+```
+
 ## 素材说明
 
 本仓库只包含程序与数据，**不包含 `assets/` 目录**。该目录存放原版美术、字体与音频，
