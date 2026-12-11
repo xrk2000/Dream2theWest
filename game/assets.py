@@ -57,10 +57,15 @@ class Clip:
     # 根节点到碰撞椭圆底部的距离。怪物会设置该值，渲染器据此把根节点
     # 放在 ``foot_y - colipse_bottom`` 的位置，让脚底贴地对齐。
     colipse_bottom: float = 0.0
+    logical_frames: int | None = None
+
+    @property
+    def frame_count(self) -> int:
+        return len(self.frames) if self.logical_frames is None else self.logical_frames
 
     @property
     def duration(self) -> float:
-        return len(self.frames) / max(self.fps, 1.0)
+        return self.frame_count / max(self.fps, 1.0)
 
 
 @dataclass(frozen=True)
@@ -111,7 +116,7 @@ class Animation:
     @property
     def frame_index(self) -> int:
         idx = int(self.time * self.clip.fps)
-        return min(max(idx, 0), len(self.clip.frames) - 1)
+        return min(max(idx, 0), self.clip.frame_count - 1)
 
     @property
     def frame(self) -> pygame.Surface:
@@ -143,8 +148,10 @@ class Animation:
 
 
 class Assets:
-    def __init__(self, root: Path = ASSETS_DIR, audio: bool = True, defer: bool = False):
+    def __init__(self, root: Path = ASSETS_DIR, audio: bool = True, defer: bool = False,
+                 skeletal_pilot=None):
         self.root = root
+        self.skeletal_pilot = skeletal_pilot
         self.manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
         self.clips: dict[str, Clip] = {}
         self.fx_clips: dict[str, Clip] = {}
@@ -182,7 +189,7 @@ class Assets:
         for name in bundle.clips:
             data = self.manifest["clips"][name]
             clip_data[name] = data
-            total += sum(os.path.getsize(self.root / rel) for rel in data["frames"])
+            total += sum(os.path.getsize(self.root / rel) for rel in self._frame_paths(name, data))
         for rel in bundle.images:
             total += os.path.getsize(self.root / rel)
         fx_path = self.root / "fx" / "manifest.json"
@@ -203,7 +210,7 @@ class Assets:
             data = clip_data[name]
             if name in self.clips:
                 # 幂等处理：重复调用时也照常计入字节数，让调用方的总进度走满。
-                for rel in data["frames"]:
+                for rel in self._frame_paths(name, data):
                     report(os.path.getsize(self.root / rel))
                 continue
             self.clips[name] = self._clip_from(name, data, on_frame=report)
@@ -223,9 +230,14 @@ class Assets:
         return total
 
     # ------------------------------------------------------------- 动画片段
+    def _frame_paths(self, name: str, data: dict):
+        if self.skeletal_pilot is not None and name == self.skeletal_pilot.clip_name:
+            return ()
+        return data["frames"]
+
     def _clip_from(self, name: str, data: dict, on_frame=None) -> Clip:
         frames = []
-        for rel in data["frames"]:
+        for rel in self._frame_paths(name, data):
             img = pygame.image.load(str(self.root / rel)).convert_alpha()
             frames.append(img)
             if on_frame is not None:
@@ -240,6 +252,7 @@ class Assets:
             anchor_y=float(data["anchor_y"]),
             frames=frames,
             colipse_bottom=float(data.get("colipse_bottom", 0.0)),
+            logical_frames=int(data.get("logical_frames", len(data["frames"]))),
         )
 
     def _load_clips(self) -> None:

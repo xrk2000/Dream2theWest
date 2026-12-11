@@ -34,7 +34,7 @@ class GameApp:
     def __init__(self, headless: bool = False, audio: bool = True, warp: float | None = None,
                  start_level: int | None = None, level_id: str = "1-1",
                  fullscreen: bool = False, show_loading: bool | None = None,
-                 loading_stats: bool = False):
+                 loading_stats: bool = False, skeletal_pilot_path=None):
         self.headless = headless
         self.start_level = start_level
         self.level_id = level_id
@@ -46,6 +46,11 @@ class GameApp:
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
+        pilot = None
+        if skeletal_pilot_path is not None:
+            from .skeletal_pilot import SkeletalPilot
+
+            pilot = SkeletalPilot(skeletal_pilot_path)
         if show_loading is None:
             # 无窗口的工具与测试不需要启动加载画面；真正显示窗口时才需要，
             # 加载进度条也只在窗口模式下出现。
@@ -56,12 +61,13 @@ class GameApp:
         if self.loading is not None:
             self.assets = load_assets_with_loading(
                 self.screen, self.loading, audio=audio,
+                assets=Assets(defer=True, skeletal_pilot=pilot),
                 print_stats=loading_stats,
             )
         else:
             if show_loading:
                 self._draw_boot_loading()
-            self.assets = Assets(audio=audio)
+            self.assets = Assets(audio=audio, skeletal_pilot=pilot)
         self.settings = load_settings()
         self.assets.muted = bool(self.settings.get("muted", False))
         self.assets.music_volume = float(self.settings.get("music", 0.35))

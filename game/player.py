@@ -2013,6 +2013,10 @@ class Player:
 
     def _draw_actor(self, surface: pygame.Surface, sx: float, sy: float,
                     alpha: int, flash: tuple[int, int, int] | None) -> None:
+        pilot = getattr(self.assets, "skeletal_pilot", None)
+        if pilot is not None and pilot.draw(surface, self.anim, sx, sy, self.facing,
+                                            self.weapon_id, alpha, flash):
+            return
         paper = getattr(self.assets, "paperdoll", None)
         action = self.anim.clip.name.rsplit("/", 1)[-1] if self.anim.clip else ""
         jump2 = action == "jump2"
