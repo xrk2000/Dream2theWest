@@ -45,17 +45,25 @@ def main():
     root = Path(sys._MEIPASS)
     config = root / "pilot" / "monster-pilot.json"
     pilot = config if config.is_file() else None
+    # 场景怪物经环境变量传入（两变体一致）；pilot 配置只决定 rig 是否启用。
+    enemy_type = int(os.environ.get("PROBE_MONSTER", "6"))
+    action = os.environ.get("PROBE_ACTION", "hit2")
+    clip_name = f"monster/{enemy_type}/{action}"
     app = GameApp(headless=True, audio=False, level_id="1-1",
                   skeletal_monster_path=pilot)
     samples = []
+    active_frames = 0
     for run in range(12):
         app.start_battle(saved_player=default_player())
         world = getattr(app.battle, "world", app.battle)
         player = app.battle.player
-        m = world.spawn_minion(6, player.x + 220, None)
-        assert m is not None and m.type == 6
-        m._play("hit2")
-        clip = app.assets.clips["monster/6/hit2"]
+        # 近距 tier：AI 自身会用 hit2 技能，不会用 follow 抢走动作。
+        m = world.spawn_minion(enemy_type, player.x + 120, None)
+        assert m is not None and m.type == enemy_type
+        # 冻结 AI：两变体场景对称，只测绘制成本。
+        m._think = lambda: None
+        m._play(action)
+        clip = app.assets.clips[clip_name]
         assert bool(clip.frames) != bool(pilot)
         keys = dict.fromkeys(range(512), False)
         for _ in range(24):
@@ -65,9 +73,13 @@ def main():
             pygame.display.flip()
             if run >= 2:
                 samples.append((perf_counter_ns() - start) / 1e6)
+            if m.action == action:
+                active_frames += 1
     ordered = sorted(samples)
     print(json.dumps({"variant": "pilot" if pilot else "baseline",
+                      "monster": enemy_type,
                       "frames": len(samples),
+                      "active_frames": active_frames,
                       "p95_frame_ms": ordered[math.ceil(0.95 * len(ordered)) - 1],
                       "peak_working_set_bytes": peak_memory()}))
 

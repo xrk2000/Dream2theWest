@@ -9,10 +9,14 @@ $python = Join-Path $repo '.venv/Scripts/python.exe'
 $work = Join-Path $stash ('windows-probe-monster-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $null = New-Item -ItemType Directory $work
 $pilotAssets = Join-Path $work 'pilot-assets'
-$oldFrames = Join-Path $repo 'assets/sprites/monster/6/hit2'
-robocopy (Join-Path $repo 'assets') $pilotAssets /E /XD $oldFrames /NFL /NDL /NJH /NJS /NP
+# 怪物/动作可经 PROBE_MONSTER 覆盖（默认 6/hit2）。
+$monster = if ($env:PROBE_MONSTER) { $env:PROBE_MONSTER } else { '6' }
+$action = 'hit2'
+$base = "monster${monster}_${action}"
+$excluded = Join-Path $repo "assets/sprites/monster/$monster/$action"
+robocopy (Join-Path $repo 'assets') $pilotAssets /E /XD $excluded /NFL /NDL /NJH /NJS /NP
 if ($LASTEXITCODE -ge 8) { throw "Robocopy exited $LASTEXITCODE" }
-if (Test-Path (Join-Path $pilotAssets 'sprites/monster/6/hit2')) {
+if (Test-Path (Join-Path $pilotAssets "sprites/monster/$monster/$action")) {
     throw 'Excluded sprites unexpectedly copied'
 }
 $payload = Join-Path $work 'payload'
@@ -24,16 +28,23 @@ foreach ($license in @('LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY_NOTICES.md'
 }
 Copy-Item -LiteralPath (Join-Path $stash 'skeletal_pixels_v2.dll') -Destination $payload
 $export = Join-Path $stash 'monster-pilot/export'
-foreach ($file in @('monster6_hit2.json', 'monster6_hit2.atlas', 'monster6_hit2.png')) {
-    Copy-Item -LiteralPath (Join-Path $export $file) -Destination $payload
+foreach ($ext in @('json', 'atlas', 'png')) {
+    Copy-Item -LiteralPath (Join-Path $export "$base.$ext") -Destination $payload
 }
-$config = Get-Content -LiteralPath (Join-Path $stash 'monster-pilot/monster-pilot.json') -Raw | ConvertFrom-Json
+$cfgSource = if ($monster -eq '6') {
+    Join-Path $stash 'monster-pilot/monster-pilot.json'
+} else {
+    Join-Path $stash "monster-pilot/monster-pilot-$monster.json"
+}
+$config = Get-Content -LiteralPath $cfgSource -Raw | ConvertFrom-Json
 $config.runtime = 'runtime'
 $config.library = 'skeletal_pixels_v2.dll'
-$config.skeleton = 'monster6_hit2.json'
-$config.atlas = 'monster6_hit2.atlas'
+$config.skeleton = "$base.json"
+$config.atlas = "$base.atlas"
 $config | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'monster-pilot.json') -Encoding utf8
 
+$env:PROBE_MONSTER = $monster
+$env:PROBE_ACTION = $action
 foreach ($variant in @('baseline', 'pilot')) {
     $stage = Join-Path $work $variant
     $null = New-Item -ItemType Directory $stage
@@ -51,7 +62,7 @@ foreach ($variant in @('baseline', 'pilot')) {
     & $python @buildArgs
     if ($LASTEXITCODE) { throw "$variant build exited $LASTEXITCODE" }
     $exe = Join-Path $stage 'probe/probe.exe'
-    $packagedOld = Test-Path (Join-Path $stage 'probe/assets/sprites/monster/6/hit2/frame_000.png')
+    $packagedOld = Test-Path (Join-Path $stage "probe/assets/sprites/monster/$monster/$action/frame_000.png")
     if ($packagedOld -ne ($variant -eq 'baseline')) { throw 'Unexpected packaged PNG state' }
     & $exe | Tee-Object -FilePath (Join-Path $stage ($variant + '.result.json'))
     if ($LASTEXITCODE) { throw "$variant probe exited $LASTEXITCODE" }

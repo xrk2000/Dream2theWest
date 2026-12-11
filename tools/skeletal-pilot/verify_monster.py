@@ -8,6 +8,7 @@ full draw pass survives the empty-frames clip.
 Run from any cwd with the repo's Python; SDL dummy drivers are set here.
 """
 
+import json
 import os
 from pathlib import Path
 import sys
@@ -26,21 +27,32 @@ from game.save import default_player
 
 STASH = Path(os.environ.get("SKELETAL_STASH") or REPO.parent / "spine-animation-stash")
 
+# 配置可经 argv[1] 或 SKELETAL_MONSTER_CONFIG 覆盖（怪物 6 为默认值）。
+CONFIG = Path(sys.argv[1] if len(sys.argv) > 1
+              else os.environ.get("SKELETAL_MONSTER_CONFIG")
+              or STASH / "monster-pilot" / "monster-pilot.json")
+cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+clip_name = cfg["clip"]
+enemy_type = int(cfg["type"])
+walk_clip = f"monster/{enemy_type}/walk"
+
 app = GameApp(headless=True, audio=False, level_id="1-1",
-              skeletal_monster_path=STASH / "monster-pilot" / "monster-pilot.json")
+              skeletal_monster_path=CONFIG)
 app.start_battle(saved_player=default_player())
 world = getattr(app.battle, "world", app.battle)
 rig = app.assets.skeletal_monster
 assert rig is not None
 player = app.battle.player
 
-m = world.spawn_minion(6, player.x + 220, None)
-assert m is not None and m.type == 6
+m = world.spawn_minion(enemy_type, player.x + 120, None)
+assert m is not None and m.type == enemy_type
+# 冻结 AI：注入场景只看绘制与逻辑时间，不让 AI 抢动作。
+m._think = lambda: None
 
 # hit2 plays through the rig; its PNGs were excluded from loading.
 m._play("hit2")
-assert not app.assets.clips["monster/6/hit2"].frames
-assert len(app.assets.clips["monster/6/walk"].frames) > 0
+assert not app.assets.clips[clip_name].frames
+assert len(app.assets.clips[walk_clip].frames) > 0
 for _ in range(6):
     app.update(1 / 60, dict.fromkeys(range(512), False), [])
 assert m.action == "hit2" and m.frame > 1
