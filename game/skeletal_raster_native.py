@@ -33,7 +33,7 @@ class NativeRaster:
                        tex_width, tex_height, pma, additive,
                        (ct.c_double * 6)(*points), (ct.c_double * 30)(*attributes))
 
-    def draw(self, target, batches, _pages=None):
+    def draw(self, target, batches):
         batches = tuple(batches)
         transparent = bool(target.get_flags() & pygame.SRCALPHA)
         for batch in batches:

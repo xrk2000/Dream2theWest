@@ -4,10 +4,22 @@ The reference (pure Python), native C DLL and numpy backends must agree on
 every shared case. The native DLL is auto-detected (environment override
 first) and numpy is optional; both report explicit skip reasons instead of
 skipping silently.
+
+Native DLL resolution order:
+
+1. ``SKELETAL_NATIVE_TEST_DLL`` environment override.
+2. Prebuilt DLLs in ``spine-animation-stash`` (sibling of the repo).
+3. ``.skeletal-test-cache/`` inside the repo (gitignored).
+4. Auto-build with zig (stash ``native-tools/ziglang/zig.exe`` or ``zig`` on
+   PATH) compiled from ``game/skeletal_pixels.c`` into the cache directory.
+
+Only when none of these succeed does the cross-backend comparison skip.
 """
 
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import unittest
 from types import SimpleNamespace
 
@@ -17,6 +29,36 @@ from game.skeletal_raster import draw_batches
 
 REPO = Path(__file__).resolve().parents[1]
 STASH = REPO.parent / "spine-animation-stash"
+CACHE = REPO / ".skeletal-test-cache"
+
+
+def _zig():
+    for candidate in (STASH / "native-tools" / "ziglang" / "zig.exe", "zig"):
+        text = str(candidate)
+        if Path(text).is_file() or shutil.which(text):
+            return text
+    return None
+
+
+def _build_native_dll():
+    """Compile game/skeletal_pixels.c with zig into the repo-local cache."""
+    zig = _zig()
+    if zig is None:
+        return None
+    CACHE.mkdir(exist_ok=True)
+    dll = CACHE / "skeletal_pixels_v2.dll"
+    command = [zig, "cc", "-O3", "-ffp-contract=off", "-shared",
+               str(REPO / "game" / "skeletal_pixels.c"), "-o", str(dll)]
+    # Keep zig's global cache inside the workspace: the user profile may be
+    # read-only (same reason tools/skeletal-pilot/build_native.ps1 does this).
+    env = {**os.environ,
+           "ZIG_GLOBAL_CACHE_DIR": str(CACHE / "zig-cache"),
+           "TEMP": str(CACHE), "TMP": str(CACHE)}
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=120, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return dll if result.returncode == 0 and dll.is_file() else None
 
 
 def native_dll():
@@ -25,10 +67,11 @@ def native_dll():
         path = Path(env)
         return path if path.is_file() else None
     for candidate in (STASH / "skeletal_pixels_v2.dll",
-                      STASH / "native-build" / "out" / "skeletal_pixels_v2.dll"):
+                      STASH / "native-build" / "out" / "skeletal_pixels_v2.dll",
+                      CACHE / "skeletal_pixels_v2.dll"):
         if candidate.is_file():
             return candidate
-    return None
+    return _build_native_dll()
 
 
 def opaque(size, rgb):
@@ -41,6 +84,24 @@ def texture_1x1(pma):
     surface = pygame.Surface((1, 1), pygame.SRCALPHA)
     surface.fill((128 if pma else 255, 0, 0, 128))
     return surface
+
+
+def texture_2x2():
+    """Distinct texels so UV interpolation actually changes the sample."""
+    surface = pygame.Surface((2, 2), pygame.SRCALPHA)
+    for index, color in enumerate(((255, 0, 0, 255), (0, 255, 0, 255),
+                                   (0, 0, 255, 255), (255, 255, 0, 255))):
+        surface.set_at((index % 2, index // 2), color)
+    return surface
+
+
+def interpolated_attributes():
+    """Per-vertex varying UV/light/shade/alpha to exercise interpolation."""
+    rows = ((0.1, 0.1, 1.0, 0.5, 0.25, 1.0, 0.5, 0.25, 1.0, 1.0),
+            (0.9, 0.1, 0.25, 0.75, 1.0, 0.8, 1.0, 0.5, 0.25, 0.6),
+            (0.9, 0.9, 0.5, 0.5, 0.5, 1.0, 0.2, 0.8, 0.4, 0.9),
+            (0.1, 0.9, 1.0, 1.0, 0.5, 0.6, 0.5, 0.2, 0.9, 1.0))
+    return [value for row in rows for value in row]
 
 
 def quad(points=(0, 0, 2, 0, 2, 2, 0, 2), attributes=None, blend="normal"):
@@ -128,6 +189,81 @@ class SkeletalRasterTest(unittest.TestCase):
                     fast, [batch], skeletal_raster_numpy.prepare_pages(pages))
                 self.assertEqual(pygame.image.tobytes(reference, "RGB"),
                                  pygame.image.tobytes(fast, "RGB"))
+        with self.subTest(case="clip-offset"):
+            pages = {0: (texture_1x1(False), False)}
+            batch = quad()
+            reference = opaque((3, 3), (64,) * 3)
+            reference.set_clip((1, 0, 2, 2))
+            draw_batches(reference, [batch], pages)
+            fast = opaque((3, 3), (64,) * 3)
+            fast.set_clip((1, 0, 2, 2))
+            skeletal_raster_numpy.draw_batches(
+                fast, [batch], skeletal_raster_numpy.prepare_pages(pages))
+            self.assertEqual(pygame.image.tobytes(reference, "RGB"),
+                             pygame.image.tobytes(fast, "RGB"))
+
+    def test_interpolation_and_subpixel_match_reference(self):
+        """Attribute/UV interpolation and sub-pixel edges must agree."""
+        try:
+            from game import skeletal_raster_numpy
+        except ModuleNotFoundError as error:
+            if error.name != "numpy":
+                raise
+            self.skipTest("numpy not installed; backend is benchmark-only")
+        dll = native_dll()
+        if dll is not None:
+            from game.skeletal_raster_native import NativeRaster
+        pages = {0: (texture_2x2(), False)}
+        batch = SimpleNamespace(
+            page=0, blend="normal",
+            points=[0.3, 0.3, 2.7, 0.3, 2.7, 2.7, 0.3, 2.7],
+            indices=[0, 1, 2, 0, 2, 3],
+            attributes=interpolated_attributes())
+        reference = opaque((4, 4), (64, 64, 64))
+        draw_batches(reference, [batch], pages)
+        fast = opaque((4, 4), (64, 64, 64))
+        skeletal_raster_numpy.draw_batches(
+            fast, [batch], skeletal_raster_numpy.prepare_pages(pages))
+        self.assertEqual(pygame.image.tobytes(reference, "RGB"),
+                         pygame.image.tobytes(fast, "RGB"))
+        if dll is not None:
+            with self.subTest(case="native"):
+                native = opaque((4, 4), (64, 64, 64))
+                NativeRaster(dll, pages).draw(native, [batch])
+                self.assertEqual(pygame.image.tobytes(reference, "RGB"),
+                                 pygame.image.tobytes(native, "RGB"))
+
+    def test_overlapping_batches_match_reference(self):
+        """Two overlapping batches drawn in order must match byte for byte."""
+        try:
+            from game import skeletal_raster_numpy
+        except ModuleNotFoundError as error:
+            if error.name != "numpy":
+                raise
+            self.skipTest("numpy not installed; backend is benchmark-only")
+        dll = native_dll()
+        if dll is not None:
+            from game.skeletal_raster_native import NativeRaster
+        pages = {0: (texture_1x1(False), False)}
+        batches = [
+            quad(points=[0, 0, 2, 0, 2, 2, 0, 2]),
+            quad(points=[1, 1, 3, 1, 3, 3, 1, 3],
+                 attributes=[0.5, 0.5, 0.2, 0.6, 1.0, 1.0,
+                             0.4, 0.1, 0.9, 1.0] * 4),
+        ]
+        reference = opaque((4, 4), (10, 20, 30))
+        draw_batches(reference, batches, pages)
+        fast = opaque((4, 4), (10, 20, 30))
+        skeletal_raster_numpy.draw_batches(
+            fast, batches, skeletal_raster_numpy.prepare_pages(pages))
+        self.assertEqual(pygame.image.tobytes(reference, "RGB"),
+                         pygame.image.tobytes(fast, "RGB"))
+        if dll is not None:
+            with self.subTest(case="native"):
+                native = opaque((4, 4), (10, 20, 30))
+                NativeRaster(dll, pages).draw(native, batches)
+                self.assertEqual(pygame.image.tobytes(reference, "RGB"),
+                                 pygame.image.tobytes(native, "RGB"))
 
     def test_native_straight_alpha_on_transparent_target(self):
         dll = native_dll()

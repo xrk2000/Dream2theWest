@@ -9,6 +9,11 @@ from .skeletal_raster import _edge, _top_left
 
 
 def prepare_pages(pages):
+    """Convert raw (RGBA Surface, is_pma) pages into numpy form.
+
+    ``draw_batches`` only accepts this prepared form; passing raw surfaces
+    raises a descriptive error instead of failing deep inside the draw loop.
+    """
     return {
         index: (np.frombuffer(pygame.image.tobytes(surface, "RGBA"), dtype=np.uint8)
                 .reshape(surface.get_height(), surface.get_width(), 4), pma)
@@ -16,11 +21,30 @@ def prepare_pages(pages):
     }
 
 
+def _check_pages(pages):
+    for index, page in pages.items():
+        if not (isinstance(page, tuple) and len(page) == 2
+                and isinstance(page[0], np.ndarray)):
+            raise TypeError(
+                f"page {index} must be prepared via prepare_pages(); got "
+                f"{type(page).__name__} — raw Surface pages are not accepted")
+
+
 def draw_batches(target, batches, pages):
+    """Draw prepared pages. See ``skeletal_raster.draw_batches`` for semantics.
+
+    ``pages`` must be the output of :func:`prepare_pages`, not raw Surfaces.
+    Like the other backends, additive batches on a transparent target are
+    rejected because the blend semantics are undefined there.
+    """
     batches = tuple(batches)
+    _check_pages(pages)
+    transparent = bool(target.get_flags() & pygame.SRCALPHA)
     for batch in batches:
         if batch.blend not in ("normal", "additive"):
             raise ValueError(f"Unsupported skeletal blend: {batch.blend}")
+        if transparent and batch.blend == "additive":
+            raise ValueError("Additive skeletal batches require an opaque target")
         pages[batch.page]
     clip = target.get_clip()
     destination = pygame.surfarray.pixels3d(target).swapaxes(0, 1)
@@ -68,9 +92,20 @@ def _draw_triangle(destination, clip, texture, pma, blend, vertices, attributes,
     v = (values[:, 1] * height).astype(np.intp).clip(0, height - 1)
     texels = texture[v, u].astype(np.float64)
     alpha = texels[:, 3:4] * values[:, 5:6] / 255
+    # Reference/C skip pixels whose blended alpha is <= 0; keep the three
+    # backends identical instead of letting negative light attributes
+    # (retain = 1 - alpha > 1) brighten the background.
+    visible = alpha[:, 0] > 0
+    if not visible.any():
+        return
+    pixel_ys, pixel_xs = np.nonzero(inside)  # row-major, aligned with inside rows
     divisor = np.maximum(texels[:, 3:4], 1) if pma else 255
     base = np.minimum(1, texels[:, :3] / divisor)
     lit = base * values[:, 2:5] + (1 - base) * values[:, 6:9] * values[:, 9:10]
+    alpha = alpha[visible]
+    lit = lit[visible]
     retain = 1 if blend == "additive" else 1 - alpha
     rectangle = destination[top:bottom, left:right]
-    rectangle[inside] = np.rint(lit * alpha * 255 + rectangle[inside] * retain).clip(0, 255)
+    ys, xs = pixel_ys[visible], pixel_xs[visible]
+    current = rectangle[ys, xs]
+    rectangle[ys, xs] = np.rint(lit * alpha * 255 + current * retain).clip(0, 255)

@@ -18,11 +18,16 @@ def draw_batches(target: pygame.Surface, batches, pages):
 
     The destination must be opaque within its clip. UVs are page-relative,
     positions are screen pixels, and texture sampling is nearest-neighbor.
+    Additive batches on a transparent target are rejected: the blend
+    semantics there are undefined (all three backends enforce this).
     """
     batches = tuple(batches)
+    transparent = bool(target.get_flags() & pygame.SRCALPHA)
     for batch in batches:
         if batch.blend not in ("normal", "additive"):
             raise ValueError(f"Unsupported skeletal blend: {batch.blend}")
+        if transparent and batch.blend == "additive":
+            raise ValueError("Additive skeletal batches require an opaque target")
         pages[batch.page]
 
     clip = target.get_clip()

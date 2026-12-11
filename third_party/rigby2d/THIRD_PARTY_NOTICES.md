@@ -1,5 +1,11 @@
 # Third-party notices
 
+> **Scope note (this repository):** only the `rigby2d/` Python runtime
+> (v0.6.0) is vendored here, unmodified. The sections below describing the
+> desktop editor, web build, Pyodide, CodeMirror, speech recognition and icons
+> are reproduced from the upstream full distribution and do **not** apply to
+> the files shipped in this repo.
+
 Rigby2D's own code is MIT OR Apache-2.0. The desktop editor and the web build also distribute the
 components below, unmodified, under their own licenses.
 
