@@ -149,9 +149,10 @@ class Animation:
 
 class Assets:
     def __init__(self, root: Path = ASSETS_DIR, audio: bool = True, defer: bool = False,
-                 skeletal_pilot=None):
+                 skeletal_pilot=None, skeletal_monster=None):
         self.root = root
         self.skeletal_pilot = skeletal_pilot
+        self.skeletal_monster = skeletal_monster
         self.manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
         self.clips: dict[str, Clip] = {}
         self.fx_clips: dict[str, Clip] = {}
@@ -232,6 +233,9 @@ class Assets:
     # ------------------------------------------------------------- 动画片段
     def _frame_paths(self, name: str, data: dict):
         if self.skeletal_pilot is not None and name == self.skeletal_pilot.clip_name:
+            return ()
+        if (self.skeletal_monster is not None
+                and name == self.skeletal_monster.clip_name):
             return ()
         return data["frames"]
 

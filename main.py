@@ -31,6 +31,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--loading-stats", action="store_true",
                    help="print actual per-bundle load seconds/bytes")
     p.add_argument("--skeletal-pilot", type=Path, help="load an experimental single-action visual")
+    p.add_argument("--skeletal-monster", type=Path, help="load an experimental single-monster-action visual")
     return p.parse_args()
 
 
@@ -50,7 +51,8 @@ def main() -> None:
     app = GameApp(headless=args.headless, audio=not args.no_audio, warp=args.warp,
                   start_level=args.level, level_id=args.level_id,
                   fullscreen=args.fullscreen, show_loading=show_loading,
-                  loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot)
+                  loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot,
+                  skeletal_monster_path=args.skeletal_monster)
     if args.headless:
         app.run_headless(args.seconds, args.screenshot, battle=args.battle, demo=args.demo)
     else:

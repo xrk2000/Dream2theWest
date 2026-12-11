@@ -2088,8 +2088,10 @@ class Monster:
         colipse_bottom = float(getattr(clip, "colipse_bottom", 0.0)
                                or getattr(self, "colipse_bottom", 0.0))
         sy = self.y - colipse_bottom
+        rig = getattr(self.assets, "skeletal_monster", None)
+        skeletal = rig is not None and rig.will_draw(self)
         idx = self._display_frame_index(clip)
-        img = clip.frames[idx]
+        img = None if skeletal else clip.frames[idx]
         ax = clip.anchor_x
         if self.facing > 0:
             img = pygame.transform.flip(img, True, False)
@@ -2126,10 +2128,13 @@ class Monster:
                 surface.blit(top, (px, py))
             self._draw_boss24(surface, sx, sy, alpha)
         else:
-            if alpha < 255:
-                img = img.copy()
-                img.set_alpha(alpha)
-            surface.blit(img, (round(sx - ax), round(sy - clip.anchor_y)))
+            if skeletal:
+                rig.draw(self, surface, sx, sy, alpha)
+            else:
+                if alpha < 255:
+                    img = img.copy()
+                    img.set_alpha(alpha)
+                surface.blit(img, (round(sx - ax), round(sy - clip.anchor_y)))
         if self.egg:
             self._draw_egg(surface, sx, sy)
         # T15 C-5：血条是挂在 **根节点上的固定子对象**（x=-23, y=-66），
