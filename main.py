@@ -17,6 +17,7 @@ from pathlib import Path
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description="造梦西游1 PyGame remake")
     p.add_argument("--headless", action="store_true", help="use SDL dummy drivers, no window")
+    p.add_argument("--check-equipment", type=Path, help="run isolated backpack regression and write a JSON report")
     p.add_argument("--battle", action="store_true", help="start directly in a battle scene")
     p.add_argument("--level-id", type=str, default="1-1", help="level id, e.g. 1-1 / 1-2 / 4-1")
     p.add_argument("--demo", action="store_true", help="auto-run right/attack for screenshots")
@@ -37,11 +38,27 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if args.check_equipment:
+        # 隔离回归在无窗口、无音频环境运行；存档目录的临时隔离由
+        # release_check.check_equipment 内部完成（patch save 模块本身）。
+        args.headless = True
+        args.no_audio = True
+    run(args)
+
+
+def run(args: argparse.Namespace) -> None:
     if args.headless:
         os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
         os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from game.app import GameApp
+
+    if getattr(sys, "frozen", False):
+        release = Path(sys._MEIPASS) / "skeletal" / "monster.json"
+        if release.is_file():
+            if args.skeletal_monster is not None:
+                raise SystemExit("发布包已内置怪物骨骼 rig，--skeletal-monster 仅用于开发运行")
+            args.skeletal_monster = release
 
     show_loading = None
     if args.no_loading:
@@ -53,7 +70,11 @@ def main() -> None:
                   fullscreen=args.fullscreen, show_loading=show_loading,
                   loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot,
                   skeletal_monster_path=args.skeletal_monster)
-    if args.headless:
+    if args.check_equipment:
+        from game.release_check import check_equipment
+
+        check_equipment(app, args.check_equipment)
+    elif args.headless:
         app.run_headless(args.seconds, args.screenshot, battle=args.battle, demo=args.demo)
     else:
         app.run()

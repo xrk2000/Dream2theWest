@@ -124,6 +124,37 @@ def cases():
 
 
 class SkeletalRasterTest(unittest.TestCase):
+    def test_deferred_additive_snapshot(self):
+        from game.skeletal_snapshot import BlendSnapshot
+        from game.skeletal_raster_native import NativeRaster
+        dll = native_dll()
+        if not dll:
+            self.skipTest("Missing native raster")
+        for pma in (True, False):
+            raster = NativeRaster(dll, {0: (texture_1x1(pma), pma)})
+            for modes in (("additive",), ("normal", "additive"), ("additive", "normal")):
+                batches = [quad(blend=m) for m in modes]
+                snap = BlendSnapshot(raster, batches, (3, 3))
+                batches[0].points[:] = [0] * 8
+                self.assertGreater(snap.coverage().get_at((0, 0)).a, 0)
+                for bg in ((0, 0, 0), (64, 90, 120), (245, 245, 245)):
+                    expected = pygame.Surface((3, 3))
+                    expected.fill(bg)
+                    raster.draw(expected, [quad(blend=m) for m in modes])
+                    scene = pygame.Surface((5, 5))
+                    scene.fill(bg)
+                    scene.set_clip((2, 1, 3, 3))
+                    snap.draw(scene, (1, 1))
+                    self.assertEqual(scene.get_at((2, 1)), expected.get_at((1, 0)))
+                    self.assertEqual(scene.get_at((1, 1))[:3], bg)
+                    scene.fill(bg)
+                    snap.draw(scene, (1, 1), 128)
+                    for c in range(3):
+                        self.assertAlmostEqual(scene.get_at((2, 1))[c],
+                                               (bg[c] + expected.get_at((1, 0))[c])/2, delta=1)
+                with self.assertRaises(ValueError):
+                    snap.draw(pygame.Surface((3, 3), pygame.SRCALPHA), (0, 0))
+
     def test_reference_rasterizer_properties(self):
         for pma, background, mode, points, expected in cases():
             with self.subTest(pma=pma, background=background, mode=mode, points=points):

@@ -2089,13 +2089,17 @@ class Monster:
                                or getattr(self, "colipse_bottom", 0.0))
         sy = self.y - colipse_bottom
         rig = getattr(self.assets, "skeletal_monster", None)
-        skeletal = rig is not None and rig.will_draw(self)
-        idx = self._display_frame_index(clip)
-        img = None if skeletal else clip.frames[idx]
-        ax = clip.anchor_x
-        if self.facing > 0:
-            img = pygame.transform.flip(img, True, False)
-            ax = clip.width - ax
+        # type 24 走下方的心脏分层绘制路径，必须使用 PNG 帧；骨骼 rig
+        # 不处理该分支，若被配到 24 号会因 img 未赋值而崩溃，这里显式排除。
+        skeletal = (rig is not None and rig.will_draw(self)
+                    and self.type != 24)
+        if not skeletal:
+            idx = self._display_frame_index(clip)
+            img = clip.frames[idx]
+            ax = clip.anchor_x
+            if self.facing > 0:
+                img = pygame.transform.flip(img, True, False)
+                ax = clip.width - ax
         alpha = 255
         if self.dead:
             alpha = max(0, int(255 * (self.death_timer

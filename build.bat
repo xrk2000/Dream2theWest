@@ -11,6 +11,7 @@ rem
 rem  Usage:
 rem    build.bat              build (pause when finished)
 rem    build.bat --no-pause   build without the final pause (for scripts/CI)
+rem    build.bat --skeletal   build a separate versioned monster 6 Windows package
 rem    build.bat clean        remove build\ and dist\zmxy1_pygame\
 rem
 rem  Requirements:
@@ -27,11 +28,16 @@ set "DO_CLEAN="
 set "PYGAME_HIDE_SUPPORT_PROMPT=1"
 
 :parse_args
+if /i "%~1"=="--skeletal" goto :skeletal
 if "%~1"=="" goto :args_done
 if /i "%~1"=="--no-pause" set "NO_PAUSE=1"
 if /i "%~1"=="clean" set "DO_CLEAN=1"
 shift
 goto :parse_args
+
+:skeletal
+".venv\Scripts\python.exe" -B tools\skeletal-pilot\build_release.py
+exit /b %errorlevel%
 
 :args_done
 if defined DO_CLEAN goto :clean

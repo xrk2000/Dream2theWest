@@ -246,7 +246,7 @@ class Assets:
             frames.append(img)
             if on_frame is not None:
                 on_frame(os.path.getsize(self.root / rel))
-        return Clip(
+        clip = Clip(
             name=name,
             fps=float(data.get("fps", ANIM_FPS)),
             loop=bool(data.get("loop", False)),
@@ -258,6 +258,10 @@ class Assets:
             colipse_bottom=float(data.get("colipse_bottom", 0.0)),
             logical_frames=int(data.get("logical_frames", len(data["frames"]))),
         )
+
+        if self.skeletal_monster and name == self.skeletal_monster.clip_name:
+            self.skeletal_monster.prepare(clip)
+        return clip
 
     def _load_clips(self) -> None:
         for name, data in self.manifest["clips"].items():

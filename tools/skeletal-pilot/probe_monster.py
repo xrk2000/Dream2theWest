@@ -9,11 +9,14 @@ import ctypes as ct
 import json
 import math
 import os
+import random
 from pathlib import Path
 import sys
 from time import perf_counter_ns
 
-os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+window = "--window" in sys.argv
+if not window:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 
 import pygame
@@ -45,15 +48,29 @@ def main():
     root = Path(sys._MEIPASS)
     config = root / "pilot" / "monster-pilot.json"
     pilot = config if config.is_file() else None
-    # 场景怪物经环境变量传入（两变体一致）；pilot 配置只决定 rig 是否启用。
-    enemy_type = int(os.environ.get("PROBE_MONSTER", "6"))
-    action = os.environ.get("PROBE_ACTION", "hit2")
+    scene = json.loads((root / "scene.json").read_text(encoding="utf-8-sig"))
+    enemy_type, action = scene["monster"], scene["action"]
     clip_name = f"monster/{enemy_type}/{action}"
-    app = GameApp(headless=True, audio=False, level_id="1-1",
+    app = GameApp(headless=not window, audio=False, level_id="1-1",
                   skeletal_monster_path=pilot)
     samples = []
     active_frames = 0
+    seen = set()
+    rig = app.assets.skeletal_monster
+    draws = 0
+    if rig:
+        original = rig.draw
+
+        def counted(actor, *args):
+            nonlocal draws
+            drawn = original(actor, *args)
+            if drawn and actor is m and run >= 2:
+                draws += 1
+            return drawn
+
+        rig.draw = counted
     for run in range(12):
+        random.seed(run)
         app.start_battle(saved_player=default_player())
         world = getattr(app.battle, "world", app.battle)
         player = app.battle.player
@@ -66,18 +83,31 @@ def main():
         clip = app.assets.clips[clip_name]
         assert bool(clip.frames) != bool(pilot)
         keys = dict.fromkeys(range(512), False)
-        for _ in range(24):
+        facing = 1 if run % 2 else -1
+        for _ in range(clip.frame_count * 4 + 10):
+            pygame.event.pump()
             start = perf_counter_ns()
             app.update(1 / 60, keys, [])
+            m.facing = facing
             app.draw()
             pygame.display.flip()
+            elapsed = (perf_counter_ns() - start) / 1e6
+            if m.action != action:
+                m._play(action)
+                app.draw()
+                break
             if run >= 2:
-                samples.append((perf_counter_ns() - start) / 1e6)
-            if m.action == action:
+                samples.append(elapsed)
                 active_frames += 1
+                seen.add((facing, m.frame))
+        else:
+            raise RuntimeError("Action did not finish")
+    if rig and draws != active_frames + 10:
+        raise RuntimeError(f"Unexpected draw count {draws}, active {active_frames}")
     ordered = sorted(samples)
     print(json.dumps({"variant": "pilot" if pilot else "baseline",
-                      "monster": enemy_type,
+                      "monster": enemy_type, "action": action, "window": window,
+                      "coverage": sorted(seen), "rig_draws_with_reentry": draws,
                       "frames": len(samples),
                       "active_frames": active_frames,
                       "p95_frame_ms": ordered[math.ceil(0.95 * len(ordered)) - 1],

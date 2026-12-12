@@ -80,7 +80,10 @@ def main():
         state.apply(pose)
         scale_x = -args.scale if args.mirror else args.scale
         batches = renderer.build(pose, lookup, transform=(scale_x, 128, -args.scale, 200))
-        rasterize(frame, batches, pages)
+        if args.backend == "native":
+            rasterize(frame, batches)
+        else:
+            rasterize(frame, batches, pages)
         elapsed.append((perf_counter() - start) * 1000)
         pixels = pygame.image.tobytes(frame, "RGB")
         if pixels != empty:

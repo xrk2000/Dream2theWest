@@ -1,21 +1,4 @@
-"""Skeletal visual for a single monster action (roadmap §3 item 4 pilot).
-
-Renders the configured monster action (monster/6 hit2) from a Rigby2D export
-through the vendored runtime + native raster. Opt-in via Assets.skeletal_monster;
-any monster type or action other than the configured one falls back to the
-PNG path untouched. Logic time stays on the game side: the rig pose is a pure
-function of the monster's logical frame, facing and alpha, and drawing never
-mutates monster state.
-
-Performance: every attachment in this rig is a static sprite (the timeline only
-swaps or hides attachments, no bone/alpha/scale curves), so all layer renders
-are pre-computed at load -- effect layers once each, the body flipbook once per
-unique pose (right-facing mirrors the crop on draw). A frame draw is then a
-handful of blits (~0.2-0.4 ms)
-instead of a full-canvas raster pass (~6.7 ms, measured). Attachments missing
-from the cache fall back to the on-the-fly raster path, so future rigs with
-real curves still render correctly.
-"""
+"""Render a monster action using game time. Cache only static attachment swaps."""
 
 import json
 import math
@@ -26,14 +9,9 @@ import pygame
 
 from .skeletal_raster_native import NativeRaster
 
-FRAME_COUNT = 83  # logical frames of monster/6 hit2 (44 unique poses)
-FRAME_W, FRAME_H = 815, 423
-
-
-
-
-
-
+def _static_swaps(animation):
+    return (set(animation) <= {"slots"} and
+            all(set(track) <= {"attachment"} for track in animation.get("slots", {}).values()))
 
 
 class SkeletalMonsterRig:
@@ -71,22 +49,33 @@ class SkeletalMonsterRig:
                     page.pma)
             for index, page in enumerate(atlas.pages)
         })
-        self._slot_index = {slot.name: i for i, slot in enumerate(self.skeleton.slots)}
-        self._effects = {}  # attachment name -> (surface, ox, oy)
-        self._bodies = {}   # attachment name -> (surface, ox, oy)
-        self._prerender()
+        if self.clip_name != f"monster/{self.enemy_type}/{self.action}":
+            raise ValueError("Monster type and clip disagree")
+        data = json.loads((root / config["skeleton"]).read_bytes())
+        self.additive = any(slot.blend == "additive" for slot in self.skeleton.slots)
+        self.static = not self.additive and _static_swaps(data["animations"][self.animation])
+        self.cache = {}
 
-    # ---- load-time pre-render -------------------------------------------
+    def prepare(self, clip):
+        self.width, self.height = clip.width, clip.height
+        self.cache.clear()
+        if self.static:
+            for index, slot in enumerate(self.skeleton.slots):
+                for name in slot.attachments:
+                    surface, box = self._render_attachment(index, name)
+                    if box:
+                        self.cache[index, name] = (surface.subsurface(box).copy(), *box[:2])
 
-    def _render_attachment(self, slot_name, attachment_name):
+    def _render_attachment(self, index, attachment_name):
         pose = self._pose_cls(self.skeleton)
-        pose.attachment[self._slot_index[slot_name]] = attachment_name
+        pose.attachment[:] = [None] * len(pose.attachment)
+        pose.attachment[index] = attachment_name
         batches = self.output.build(pose, self.lookup,
-                                    transform=(1, 0, -1, FRAME_H))
-        surface = pygame.Surface((FRAME_W, FRAME_H), pygame.SRCALPHA)
+                                    transform=(1, 0, -1, self.height))
+        surface = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
         self.raster.draw(surface, batches)
         # 三角形顶点并集即绘制区域（内容必在其内），免像素扫描。
-        min_x, min_y, max_x, max_y = FRAME_W, FRAME_H, -1.0, -1.0
+        min_x, min_y, max_x, max_y = self.width, self.height, -1.0, -1.0
         for batch in batches:
             points = batch.points
             for i in range(0, len(points), 2):
@@ -99,27 +88,9 @@ class SkeletalMonsterRig:
             return surface, None
         x0 = max(0, int(math.floor(min_x)))
         y0 = max(0, int(math.floor(min_y)))
-        x1 = min(FRAME_W, int(math.ceil(max_x)))
-        y1 = min(FRAME_H, int(math.ceil(max_y)))
+        x1 = min(self.width, int(math.ceil(max_x)))
+        y1 = min(self.height, int(math.ceil(max_y)))
         return surface, (x0, y0, x1 - x0, y1 - y0) if x1 > x0 and y1 > y0 else None
-
-    def _prerender(self):
-        # 导出模型的附件宽高/坐标带内部单位换算（渲染时由运行时补偿），
-        # 元数据不可直接当像素框用；故用 alpha 扫描取真实包围盒。
-        # 一次性加载成本约 0.6 s，可接受。
-        for slot in self.skeleton.slots:
-            for name in slot.attachments:
-                surface, box = self._render_attachment(slot.name, name)
-                if box is None:
-                    continue
-                crop = surface.subsurface(pygame.Rect(box)).copy()
-                if slot.name == "body":
-                    # 只缓存左向；右向绘制时现翻（一次分配，换一半缓存内存）。
-                    self._bodies[name] = (crop, box[0], box[1])
-                else:
-                    self._effects[name] = (crop, box[0], box[1])
-
-    # ---- drawing ---------------------------------------------------------
 
     def will_draw(self, monster) -> bool:
         """True when the rig owns this monster's body for the current frame."""
@@ -130,53 +101,46 @@ class SkeletalMonsterRig:
         if not self.will_draw(monster):
             return False
         clip = monster._clip(monster.action)
-        frame = min(max(int(monster.frame) - 1, 0), FRAME_COUNT - 1)
+        frame = min(max(int(monster.frame) - 1, 0), clip.frame_count - 1)
         state = self.make_state(self.skeleton)
         state.set_animation(0, self.animation, False, 0)
         state.update(frame / 24.0)
         state.apply(self.pose)
         right = monster.facing > 0
-        body = self.pose.slot_attachment(self._slot_index["body"])
-        if (body is None
-                or body.name not in self._bodies
-                or any(self.pose.slot_attachment(i) is not None
-                       and self.pose.slot_attachment(i).name not in self._effects
-                       for i, slot in enumerate(self.skeleton.slots)
-                       if slot.name != "body")):
-            return self._draw_legacy(monster, surface, sx, sy, alpha)
-
-        ax = clip.anchor_x
-        if right:
-            ax = clip.width - ax
-        base_x, base_y = round(sx - ax), round(sy - clip.anchor_y)
-        for index, slot in enumerate(self.skeleton.slots):
+        # Fade the composed image once to preserve opacity at overlaps.
+        if not self.static or alpha < 255:
+            return self._draw_pose(monster, surface, sx, sy, alpha)
+        layers = []
+        for index in self.pose.draw_order:
             attachment = self.pose.slot_attachment(index)
-            if attachment is None:
-                continue
-            if slot.name == "body":
-                crop, ox, oy = self._bodies[attachment.name]
-                if right:
-                    crop = pygame.transform.flip(crop, True, False)
-                    ox = FRAME_W - ox - crop.get_width()
-            else:
-                crop, ox, oy = self._effects[attachment.name]
-            if alpha < 255:
-                crop = crop.copy()
-                crop.set_alpha(alpha)
+            if attachment is not None:
+                layer = self.cache.get((index, attachment.name))
+                if layer is None:
+                    return self._draw_pose(monster, surface, sx, sy, alpha)
+                layers.append(layer)
+        ax = clip.width - clip.anchor_x if right else clip.anchor_x
+        base_x, base_y = round(sx - ax), round(sy - clip.anchor_y)
+        for crop, ox, oy in layers:
+            if right:
+                crop = pygame.transform.flip(crop, True, False)
+                ox = clip.width - ox - crop.get_width()
             surface.blit(crop, (base_x + ox, base_y + oy))
         return True
 
-    def _draw_legacy(self, monster, surface, sx, sy, alpha) -> bool:
-        """On-the-fly raster path for attachments missing from the cache."""
+    def _draw_pose(self, monster, surface, sx, sy, alpha):
         clip = monster._clip(monster.action)
-        frame = min(max(int(monster.frame) - 1, 0), FRAME_COUNT - 1)
-        state = self.make_state(self.skeleton)
-        state.set_animation(0, self.animation, False, 0)
-        state.update(frame / 24.0)
-        state.apply(self.pose)
+        if self.additive:
+            from .skeletal_snapshot import BlendSnapshot
+            right = monster.facing > 0
+            ax = clip.width - clip.anchor_x if right else clip.anchor_x
+            transform = (-1 if right else 1, clip.width if right else 0, -1, clip.height)
+            batches = self.output.build(self.pose, self.lookup, transform=transform)
+            BlendSnapshot(self.raster, batches, (clip.width, clip.height)).draw(
+                surface, (round(sx - ax), round(sy - clip.anchor_y)), alpha)
+            return True
         batches = self.output.build(self.pose, self.lookup,
-                                    transform=(1, 0, -1, FRAME_H))
-        body = pygame.Surface((FRAME_W, FRAME_H), pygame.SRCALPHA)
+                                    transform=(1, 0, -1, self.height))
+        body = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
         self.raster.draw(body, batches)
         ax = clip.anchor_x
         if monster.facing > 0:

@@ -48,6 +48,7 @@ class SkeletalPilot:
         self.output = RenderOutput()
         self.make_state = AnimationState
         self.move = config["animation"]
+        self.additive = any(slot.blend == "additive" for slot in self.skeleton.slots)
         self.clip_name = config["clip"]
         if self.clip_name != "wukong/jump2":
             raise ValueError("The skeletal pilot supports only wukong/jump2")
@@ -59,17 +60,28 @@ class SkeletalPilot:
             for index, page in enumerate(atlas.pages)
         })
 
-    def draw(self, target, animation, x, y, facing, weapon, alpha, flash):
-        if animation.clip.name != self.clip_name:
-            return False
+    def _batches(self, animation, facing, weapon):
         self.pose.skin = self.skins[int(weapon) % len(self.skins)]
         state = self.make_state(self.skeleton)
         state.set_animation(0, self.move, False, 0)
         state.update(animation.frame_index / animation.clip.fps)
         state.apply(self.pose)
-        frame = pygame.Surface((128, 128), pygame.SRCALPHA)
         scale_x = -1.5 if facing > 0 else 1.5
-        batches = self.output.build(self.pose, self.lookup, transform=(scale_x, 64, -1.5, 112))
+        return self.output.build(self.pose, self.lookup, transform=(scale_x, 64, -1.5, 112))
+
+    def snapshot(self, animation, facing, weapon):
+        from .skeletal_snapshot import BlendSnapshot
+        return BlendSnapshot(self.raster, self._batches(animation, facing, weapon), (128, 128))
+
+    def draw(self, target, animation, x, y, facing, weapon, alpha, flash):
+        if animation.clip.name != self.clip_name:
+            return False
+        if self.additive:
+            self.snapshot(animation, facing, weapon).draw(
+                target, (round(x - 64), round(y - 112)), alpha, flash)
+            return True
+        frame = pygame.Surface((128, 128), pygame.SRCALPHA)
+        batches = self._batches(animation, facing, weapon)
         self.raster.draw(frame, batches)
         if flash is not None:
             overlay = pygame.Surface(frame.get_size(), pygame.SRCALPHA)

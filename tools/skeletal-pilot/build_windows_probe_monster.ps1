@@ -11,7 +11,7 @@ $null = New-Item -ItemType Directory $work
 $pilotAssets = Join-Path $work 'pilot-assets'
 # 怪物/动作可经 PROBE_MONSTER 覆盖（默认 6/hit2）。
 $monster = if ($env:PROBE_MONSTER) { $env:PROBE_MONSTER } else { '6' }
-$action = 'hit2'
+$action = if ($env:PROBE_ACTION) { $env:PROBE_ACTION } else { 'hit2' }
 $base = "monster${monster}_${action}"
 $excluded = Join-Path $repo "assets/sprites/monster/$monster/$action"
 robocopy (Join-Path $repo 'assets') $pilotAssets /E /XD $excluded /NFL /NDL /NJH /NJS /NP
@@ -27,7 +27,7 @@ foreach ($license in @('LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY_NOTICES.md'
     Copy-Item -LiteralPath (Join-Path $repo "third_party/rigby2d/$license") -Destination $payload
 }
 Copy-Item -LiteralPath (Join-Path $stash 'skeletal_pixels_v2.dll') -Destination $payload
-$export = Join-Path $stash 'monster-pilot/export'
+$export = if ($env:PROBE_EXPORT) { (Resolve-Path -LiteralPath $env:PROBE_EXPORT).Path } else { Join-Path $stash 'monster-pilot/export' }
 foreach ($ext in @('json', 'atlas', 'png')) {
     Copy-Item -LiteralPath (Join-Path $export "$base.$ext") -Destination $payload
 }
@@ -43,8 +43,9 @@ $config.skeleton = "$base.json"
 $config.atlas = "$base.atlas"
 $config | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $payload 'monster-pilot.json') -Encoding utf8
 
-$env:PROBE_MONSTER = $monster
-$env:PROBE_ACTION = $action
+if ($config.clip -ne "monster/$monster/$action") { throw 'Config mismatch' }
+$scene = Join-Path $work 'scene.json'
+@{monster=[int]$monster; action=$action} | ConvertTo-Json | Set-Content $scene -Encoding utf8
 foreach ($variant in @('baseline', 'pilot')) {
     $stage = Join-Path $work $variant
     $null = New-Item -ItemType Directory $stage
@@ -55,7 +56,7 @@ foreach ($variant in @('baseline', 'pilot')) {
         '--name', 'probe', '--contents-directory', '.', '--paths', $repo,
         '--distpath', $stage, '--workpath', (Join-Path $stage 'build'), '--specpath', $stage,
         '--exclude-module', 'numpy', '--exclude-module', 'yaml',
-        '--add-data', "$assets;assets", '--add-data', "$(Join-Path $repo 'data');data"
+        '--add-data', "$scene;.", '--add-data', "$assets;assets", '--add-data', "$(Join-Path $repo 'data');data"
     )
     if ($variant -eq 'pilot') { $buildArgs += @('--add-data', "$payload;pilot") }
     $buildArgs += Join-Path $PSScriptRoot 'probe_monster.py'
@@ -64,8 +65,11 @@ foreach ($variant in @('baseline', 'pilot')) {
     $exe = Join-Path $stage 'probe/probe.exe'
     $packagedOld = Test-Path (Join-Path $stage "probe/assets/sprites/monster/$monster/$action/frame_000.png")
     if ($packagedOld -ne ($variant -eq 'baseline')) { throw 'Unexpected packaged PNG state' }
-    & $exe | Tee-Object -FilePath (Join-Path $stage ($variant + '.result.json'))
+    $lines = @(& $exe)
     if ($LASTEXITCODE) { throw "$variant probe exited $LASTEXITCODE" }
+    $result = $lines[-1] | ConvertFrom-Json
+    if ($result.monster -ne $monster -or $result.action -ne $action) { throw 'Scene mismatch' }
+    $lines[-1] | Set-Content (Join-Path $stage ($variant + '.result.json')) -Encoding utf8
     $zip = Join-Path $stage 'probe.zip'
     & $python -m zipfile -c $zip (Join-Path $stage 'probe')
     if ($LASTEXITCODE) { throw "$variant ZIP exited $LASTEXITCODE" }

@@ -50,28 +50,30 @@ assert m is not None and m.type == enemy_type
 m._think = lambda: None
 
 # hit2 plays through the rig; its PNGs were excluded from loading.
-m._play("hit2")
+m._play(rig.action)
 assert not app.assets.clips[clip_name].frames
 assert len(app.assets.clips[walk_clip].frames) > 0
 for _ in range(6):
     app.update(1 / 60, dict.fromkeys(range(512), False), [])
-assert m.action == "hit2" and m.frame > 1
+assert m.action == rig.action and m.frame > 1
 
-snap = pygame.Surface((815, 423), pygame.SRCALPHA)
-assert rig.draw(m, snap, 400, 300, 255)
+clip = m._clip(rig.action)
+snap = pygame.Surface((clip.width, clip.height), pygame.SRCALPHA)
+assert rig.draw(m, snap, clip.anchor_x, clip.anchor_y, 255)
 pixels = pygame.image.tobytes(snap, "RGBA")
 assert any(pixels[p + 3] >= 8 for p in range(0, len(pixels), 4))
 
 m.facing = 1
-flipped = pygame.Surface((815, 423), pygame.SRCALPHA)
-rig.draw(m, flipped, 400, 300, 255)
+app.draw()
+flipped = pygame.Surface((clip.width, clip.height), pygame.SRCALPHA)
+rig.draw(m, flipped, clip.anchor_x, clip.anchor_y, 255)
 assert pygame.image.tobytes(flipped, "RGBA") != pixels
 m.facing = -1
 
 # Drawing must not touch logic state.
 before = (m.frame, m.action)
 for _ in range(5):
-    rig.draw(m, snap, 400, 300, 128)
+    rig.draw(m, snap, clip.anchor_x, clip.anchor_y, 128)
 assert (m.frame, m.action) == before
 
 # Full draw pass survives the empty-frames clip via the skeletal branch.
@@ -80,11 +82,13 @@ app.draw()
 # Other actions fall back to the PNG path; hit2 takes over again after.
 m._play("walk")
 assert not rig.will_draw(m)
+app.draw()
 m._play("hurt")
 assert not rig.will_draw(m)
-m._play("hit2")
+app.draw()
+m._play(rig.action)
 assert rig.will_draw(m)
-assert rig.draw(m, snap, 400, 300, 120)
+assert rig.draw(m, snap, clip.anchor_x, clip.anchor_y, 120)
 
 print("monster pilot: injection draw, facing flip, logic independence, "
       "state switching, empty-frames draw pass")

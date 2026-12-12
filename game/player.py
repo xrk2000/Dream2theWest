@@ -77,6 +77,7 @@ class GxpAfterimage:
     x: float
     y: float
     age: float = 0.0
+    blend_snapshot: object | None = None
 
     @property
     def alpha(self) -> int:
@@ -1628,14 +1629,15 @@ class Player:
                                 if t.age < 1.0 - 1e-9]
 
     def _spawn_gxp_afterimage(self, static: bool) -> None:
-        snap = self._snapshot_body()
+        blend = self._blend_snapshot()
+        snap = blend.coverage() if blend else self._snapshot_body()
         if snap is None:
             return
         x = self.x
         if static:
             x += (random.random() - 0.5) * 5.0
         y = self.y + self.draw_offset
-        self.gxp_afterimages.append(GxpAfterimage(snap, x, y))
+        self.gxp_afterimages.append(GxpAfterimage(snap, x, y, blend_snapshot=blend))
         if len(self.gxp_afterimages) > 8:
             del self.gxp_afterimages[0]
 
@@ -2046,10 +2048,20 @@ class Player:
                        alpha=alpha, flash=flash,
                        phase="front" if jump2 else None, override=override)
 
+    def _blend_snapshot(self):
+        pilot = getattr(self.assets, "skeletal_pilot", None)
+        if getattr(pilot, "additive", False) and self.anim.clip.name == pilot.clip_name:
+            return pilot.snapshot(self.anim, self.facing, self.weapon_id)
+        return None
+
     def _snapshot_body(self) -> pygame.Surface | None:
         """截取当前帧的角色与装备画面（不含 HUD、辉光与残影）。"""
         try:
             snap = pygame.Surface((360, 360), pygame.SRCALPHA)
+            blend = self._blend_snapshot()
+            if blend:
+                snap.blit(blend.coverage(), (116, 68))
+                return snap
             self._draw_actor(snap, 180.0, 180.0, 255, None)
         except (pygame.error, ValueError):
             return None
@@ -2060,6 +2072,10 @@ class Player:
         for trail in self.gxp_afterimages:
             alpha = trail.alpha
             if alpha <= 0:
+                continue
+            if trail.blend_snapshot:
+                trail.blend_snapshot.draw(surface, (round(trail.x - camera_x - 64),
+                                                    round(trail.y - 112)), alpha)
                 continue
             trail.surface.set_alpha(alpha)
             surface.blit(trail.surface, (
