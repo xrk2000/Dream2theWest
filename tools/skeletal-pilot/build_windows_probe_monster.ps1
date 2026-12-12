@@ -6,7 +6,9 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $stash = if ($env:SKELETAL_STASH) { $env:SKELETAL_STASH } else { Join-Path (Split-Path -Parent $repo) 'spine-animation-stash' }
 $python = Join-Path $repo '.venv/Scripts/python.exe'
-$work = Join-Path $stash ('windows-probe-monster-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
+$probes = Join-Path $stash 'probes'
+$null = New-Item -ItemType Directory -Path $probes -Force
+$work = Join-Path $probes ('windows-probe-monster-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
 $null = New-Item -ItemType Directory $work
 $pilotAssets = Join-Path $work 'pilot-assets'
 # 怪物/动作可经 PROBE_MONSTER 覆盖（默认 6/hit2）。
