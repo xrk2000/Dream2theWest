@@ -30,7 +30,7 @@ STASH = Path(os.environ.get("SKELETAL_STASH") or REPO.parent / "spine-animation-
 # 配置可经 argv[1] 或 SKELETAL_MONSTER_CONFIG 覆盖（怪物 6 为默认值）。
 CONFIG = Path(sys.argv[1] if len(sys.argv) > 1
               else os.environ.get("SKELETAL_MONSTER_CONFIG")
-              or STASH / "monster-pilot" / "monster-pilot.json")
+              or STASH / "monster-pilot" / "experiments" / "monster-pilot.json")
 cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
 clip_name = cfg["clip"]
 enemy_type = int(cfg["type"])

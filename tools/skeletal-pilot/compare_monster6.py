@@ -14,7 +14,7 @@ repo = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(repo))
 from game import save
 
-out = Path(os.environ.get("SKELETAL_STASH") or repo.parent / "spine-animation-stash") / "monster-pilot"
+out = Path(os.environ.get("SKELETAL_STASH") or repo.parent / "spine-animation-stash") / "monster-pilot" / "experiments"
 verify = Path(__file__).with_name("verify_monster.py")
 if len(sys.argv) > 1:
     out = Path(sys.argv[1]).resolve()

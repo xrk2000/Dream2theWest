@@ -27,14 +27,14 @@ foreach ($license in @('LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY_NOTICES.md'
     Copy-Item -LiteralPath (Join-Path $repo "third_party/rigby2d/$license") -Destination $payload
 }
 Copy-Item -LiteralPath (Join-Path $stash 'skeletal_pixels_v2.dll') -Destination $payload
-$export = if ($env:PROBE_EXPORT) { (Resolve-Path -LiteralPath $env:PROBE_EXPORT).Path } else { Join-Path $stash 'monster-pilot/export' }
+$export = if ($env:PROBE_EXPORT) { (Resolve-Path -LiteralPath $env:PROBE_EXPORT).Path } else { Join-Path $stash 'monster-pilot/experiments/export' }
 foreach ($ext in @('json', 'atlas', 'png')) {
     Copy-Item -LiteralPath (Join-Path $export "$base.$ext") -Destination $payload
 }
 $cfgSource = if ($monster -eq '6') {
-    Join-Path $stash 'monster-pilot/monster-pilot.json'
+    Join-Path $stash 'monster-pilot/experiments/monster-pilot.json'
 } else {
-    Join-Path $stash "monster-pilot/monster-pilot-$monster.json"
+    Join-Path $stash "monster-pilot/experiments/monster-pilot-$monster.json"
 }
 $config = Get-Content -LiteralPath $cfgSource -Raw | ConvertFrom-Json
 $config.runtime = 'runtime'

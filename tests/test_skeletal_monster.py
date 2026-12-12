@@ -59,7 +59,8 @@ class MonsterTest(unittest.TestCase):
         if not (STASH / "skeletal_pixels_v2.dll").exists():
             self.skipTest("requires local monster pilot and DLL")
         folder = STASH / "monster-pilot"
-        for cfg in (folder / "monster-pilot.json", folder / "monster-pilot-16.json",
+        for cfg in (folder / "experiments" / "monster-pilot.json",
+                    folder / "experiments" / "monster-pilot-16.json",
                     folder / "layers" / "monster-pilot.json"):
             script = ROOT / "tools/skeletal-pilot/verify_monster.py"
             with self.subTest(config=cfg), tempfile.TemporaryDirectory() as tmp, (
