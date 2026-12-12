@@ -1,4 +1,19 @@
-"""Render a monster action using game time. Cache only static attachment swaps."""
+"""Render a monster action using game time. Cache only static attachment swaps.
+
+Design (roadmap §3): the rig owns only the configured monster type/action;
+everything else falls back to the PNG path untouched. Logic time stays on the
+game side -- the pose is a pure function of the monster's logical frame, facing
+and alpha, and drawing never mutates monster state.
+
+Performance: when the exported animation only swaps or hides attachments
+(no bone/color curves and no additive blend), every layer render is static, so
+prepare() pre-renders all attachments at clip load and a frame draw is a
+handful of cached blits (~0.2 ms) instead of a full-canvas raster (~6.7 ms,
+measured). Additive-blend rigs replay frozen geometry through BlendSnapshot so
+background-dependent blending composites onto the live scene; fade (alpha<255)
+composites once before applying alpha so overlaps keep single-layer opacity.
+Rigs outside those fast paths render per pose on the fly.
+"""
 
 import json
 import math

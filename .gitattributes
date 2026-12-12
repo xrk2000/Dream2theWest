@@ -1,6 +1,18 @@
-# 统一换行符，避免 Windows 上 LF/CRLF 反复转换产生噪音 diff
+# 统一换行符：仓库内文本存 LF，检出时按平台转换，消除混行警告。
 * text=auto
+
 *.py text eol=lf
 *.json text eol=lf
 *.md text eol=lf
+*.ps1 text eol=crlf
 *.bat text eol=crlf
+*.txt text eol=lf
+
+*.png binary
+*.jpg binary
+*.dll binary
+*.zip binary
+*.rigby binary
+*.atlas text eol=lf
+*.wav binary
+*.ogg binary
