@@ -31,7 +31,9 @@ $export = if ($env:PROBE_EXPORT) { (Resolve-Path -LiteralPath $env:PROBE_EXPORT)
 foreach ($ext in @('json', 'atlas', 'png')) {
     Copy-Item -LiteralPath (Join-Path $export "$base.$ext") -Destination $payload
 }
-$cfgSource = if ($monster -eq '6') {
+$cfgSource = if ($env:PROBE_CFG) {
+    (Resolve-Path -LiteralPath $env:PROBE_CFG).Path
+} elseif ($monster -eq '6') {
     Join-Path $stash 'monster-pilot/experiments/monster-pilot.json'
 } else {
     Join-Path $stash "monster-pilot/experiments/monster-pilot-$monster.json"
@@ -75,3 +77,4 @@ foreach ($variant in @('baseline', 'pilot')) {
     if ($LASTEXITCODE) { throw "$variant ZIP exited $LASTEXITCODE" }
     "$variant compressed_bytes=$((Get-Item -LiteralPath $zip).Length)"
 }
+"work=$work"
