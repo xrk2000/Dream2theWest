@@ -19,7 +19,7 @@ function Assert-LocalPath([string]$Path) {
     $item = Get-Item -LiteralPath $absolute -Force
     while ($item) {
         if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Link: $item" }
-        if ($item.FullName -eq $workspace) { return }
+        if ($item.FullName.Equals($workspace, [StringComparison]::OrdinalIgnoreCase)) { return }
         $item = if ($item -is [IO.DirectoryInfo]) { $item.Parent } else { $item.Directory }
     }
     throw "Unresolved parent: $absolute"

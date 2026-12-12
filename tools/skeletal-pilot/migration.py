@@ -65,6 +65,8 @@ def gate(folder):
                 require(identity[3] == expected, "Incomplete two-facing coverage")
             require(identity == reference, "Mismatched scenes or sample sizes")
             require(r["frames"] == r["active_frames"] > 0, "Invalid active frames")
+            # +10 与 probe_monster.py 的"非循环动作另有 10 次再入绘制
+            # （run 2–11 各一次）"互为约定：probe 内循环结构改动时两处同步。
             draws = r["frames"] + 10 if variant == "pilot" else 0
             require(r["rig_draws_with_reentry"] == draws, "Wrong draw count")
             require(r["p95_frame_ms"] > 0 and r["peak_working_set_bytes"] > 0, "Invalid sample")

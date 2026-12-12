@@ -78,6 +78,9 @@ def subtree_blend(node):
 class Compiler:
     def __init__(self, movie):
         self.movie = movie
+        # SWF id 上限 65534；耗尽时给出明确报错而不是裸 StopIteration。
+        check(max(movie.defs) + 1 < 65534,
+              "SWF definition ids nearly exhausted; input cannot be compiled")
         self.ids = iter(i for i in range(max(movie.defs)+1, 65535))
         self.mark = next(self.ids)
         self.definitions = [marker(self.mark)]

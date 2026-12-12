@@ -41,7 +41,10 @@ def key(keys, frame, fps, value):
 
 
 def bone_motion(transforms, height, fps):
-    first = next(t for t in transforms if t is not None)
+    visible = [t for t in transforms if t is not None]
+    # motion 组所有帧都缺席（全部 None）时无法取基准姿态：显式报错而非裸 StopIteration。
+    check(visible, "Motion group has no visible frames to anchor its setup pose")
+    first = visible[0]
     setup = decompose(first, height)
     curves = dict(translate=[], rotate=[], scale=[], shear=[])
     for i, matrix in enumerate(transforms):
@@ -58,6 +61,11 @@ def bone_motion(transforms, height, fps):
 def assemble(out, plan, tracks, motions, blends=None):
     import pygame
 
+    # blends 与 plan["groups"] 必须一一对齐；缺省 None 表示全部不混合。
+    # 长度失配时显式失败，避免静默把某组的 blend 当成 0（错画而非报错）。
+    if blends is not None:
+        check(len(blends) == len(plan["groups"]),
+              f"blends length {len(blends)} != groups {len(plan['groups'])}")
     name = plan["clip"].replace("monster/", "monster").replace("/", "_")
     check(re.fullmatch(r"[a-zA-Z0-9_-]+", name), "Unsafe clip name")
     fps, height = plan["fps"], plan["canvas"][1]
@@ -77,7 +85,7 @@ def assemble(out, plan, tracks, motions, blends=None):
         title = group["name"]
         check(title != "root" and re.fullmatch(r"[\w-]+", title), f"Unsafe group name {title}")
         meta["group"] = title
-        blend = blends[i-1] if blends and len(blends) > i-1 else 0
+        blend = blends[i-1] if blends else 0
         if blend:
             check(blend in FLASH_BLEND, f"Blend {blend} at {title} has no runtime mapping")
             meta["blend"] = blend

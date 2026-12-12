@@ -24,6 +24,13 @@ import pygame
 
 from .skeletal_raster_native import NativeRaster
 
+# 骨骼动画在导出时按固定帧率烘焙（swf_rig 强制 plan fps=24，游戏侧
+# ANIM_FPS 亦为 24）。state.update() 用 帧号/该帧率 把游戏逻辑帧映射到
+# 骨骼时间轴；三者一旦不一致，姿态就会与游戏帧错位。集中为一个常量，
+# 改任意一处前必须先核对另外两处。
+RIG_FPS = 24.0
+
+
 def _static_swaps(animation):
     return (set(animation) <= {"slots"} and
             all(set(track) <= {"attachment"} for track in animation.get("slots", {}).values()))
@@ -55,7 +62,8 @@ class SkeletalMonsterRig:
 
         atlas_file = root / config["atlas"]
         atlas = Atlas.parse(atlas_file.read_text(encoding="utf-8"))
-        self.skeleton = load_skeleton((root / config["skeleton"]).read_bytes())
+        skeleton_bytes = (root / config["skeleton"]).read_bytes()
+        self.skeleton = load_skeleton(skeleton_bytes)
         self.lookup = RegionLookup(self.skeleton, atlas)
         self.pose = Pose(self.skeleton)
         self.output = RenderOutput()
@@ -72,9 +80,13 @@ class SkeletalMonsterRig:
         })
         if self.clip_name != f"monster/{self.enemy_type}/{self.action}":
             raise ValueError("Monster type and clip disagree")
-        data = json.loads((root / config["skeleton"]).read_bytes())
+        data = json.loads(skeleton_bytes)
         self.additive = any(slot.blend == "additive" for slot in self.skeleton.slots)
         self.static = not self.additive and _static_swaps(data["animations"][self.animation])
+        if self.static and len(self.skeleton.skins) > 1:
+            # 预渲染缓存只按默认皮肤烘焙；多皮肤 rig 若走缓存路径会把
+            # 所有皮肤画成默认皮肤。退回逐帧整图合成，保证正确性。
+            self.static = False
         self.cache = {}
 
     def prepare(self, clip):
@@ -125,7 +137,7 @@ class SkeletalMonsterRig:
         frame = min(max(int(monster.frame) - 1, 0), clip.frame_count - 1)
         state = self.make_state(self.skeleton)
         state.set_animation(0, self.animation, False, 0)
-        state.update(frame / 24.0)
+        state.update(frame / RIG_FPS)
         state.apply(self.pose)
         right = monster.facing > 0
         # Fade the composed image once to preserve opacity at overlaps.
@@ -212,10 +224,6 @@ class SkeletalMonsterRegistry:
                 self.rigs[rig.clip_name] = rig
             except Exception as exc:  # 单条失败只回退该动作，不拖垮其余。
                 self.errors.append({"entry": str(label), "error": str(exc)})
-
-    @property
-    def clip_names(self):
-        return list(self.rigs)
 
     def get(self, clip_name):
         return self.rigs.get(clip_name)
