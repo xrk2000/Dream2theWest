@@ -54,9 +54,17 @@ class GameApp:
             pilot = SkeletalPilot(skeletal_pilot_path)
         monster_rig = None
         if skeletal_monster_path is not None:
-            from .skeletal_monster import SkeletalMonsterRig
+            from .skeletal_monster import SkeletalMonsterRegistry
 
-            monster_rig = SkeletalMonsterRig(skeletal_monster_path)
+            monster_rig = SkeletalMonsterRegistry(skeletal_monster_path)
+            # 清单条目失败只回退该动作（PNG），但必须可观测：生产总清单
+            # 冒烟要求 errors 为空，这里显式上报，避免配置错误静默。
+            self.skeletal_errors = list(monster_rig.errors)
+            for item in self.skeletal_errors:
+                print(f"[skeletal] manifest entry failed: "
+                      f"{item['entry']}: {item['error']}", file=sys.stderr)
+        else:
+            self.skeletal_errors = []
         if show_loading is None:
             # 无窗口的工具与测试不需要启动加载画面；真正显示窗口时才需要，
             # 加载进度条也只在窗口模式下出现。

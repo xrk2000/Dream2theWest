@@ -60,15 +60,17 @@ def build(args):
     movie = Movie(Path(plan["swf"]).read_bytes())
     movie.warnings.update(plan.get("warnings", []))
     frames, detail = sample(movie, plan)
-    swf, tracks, motions = Compiler(movie).build(plan, frames)
+    compiler = Compiler(movie)
+    swf, tracks, motions = compiler.build(plan, frames)
     out = new_folder(args.out)
     print(out, flush=True)
     write(out / "plan.json", plan)
     write(out / "trace.json", dict(warnings=sorted(movie.warnings), frames=detail))
     (out / "poses.swf").write_bytes(swf)
     export(out, tracks)
-    report = assemble(out, plan, tracks, motions)
-    convert(out, plan, report["name"])
+    report = assemble(out, plan, tracks, motions,
+                      getattr(compiler, "group_blends", None))
+    convert(out, plan, report["name"], report)
     report["tool_sha256"] = {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                              for p in sorted(Path(__file__).parent.glob("*.py"))}
     report["reference_sha256"] = {

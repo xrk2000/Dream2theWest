@@ -124,6 +124,17 @@ class SwfRigTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(split([Node(Instance(1, 1, 1, blend=3), 1)], ["1"]))
 
+    def test_blend_needs_single_path_group(self):
+        # 混合层必须独占一组：组轨道单独烘焙，运行时按 slot 混合合成到场景。
+        nodes = [Node(Instance(1, 1, 1, blend=8), None), Node(Instance(2, 1, 1), None)]
+        good = [dict(name="glow", paths=["1"], motion=False),
+                dict(name="body", paths=["2"], motion=False)]
+        layers = next(group_frames(dict(groups=good, expand=[]), [nodes]))
+        self.assertEqual([len(row) for row in layers], [1, 1])
+        bad = [dict(name="all", paths=["1", "2"], motion=False)]
+        with self.assertRaises(ValueError):
+            list(group_frames(dict(groups=bad, expand=[]), [nodes]))
+
     def test_inert_document_and_motion(self):
         m = Movie(fixture())
         p = recipe(m)

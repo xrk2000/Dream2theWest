@@ -60,6 +60,21 @@ def marker(sid):
     return tag(32, ui(sid) + rect + style + packed(bits + "000000"))
 
 
+def subtree_blend(node):
+    """该子树绘制内容承载的混合集合。遮罩件不绘制；blend>1 的单元整体吸收
+    内部内容（其烘焙件以加色重放时黑=零）；普通叶子形状记 0。"""
+    if node.item.mask or not node.item.visible:
+        return set()
+    if node.item.blend:
+        return {node.item.blend}
+    marks = set()
+    for child in node.children:
+        marks |= subtree_blend(child)
+    if not node.children and node.frame is None:
+        marks.add(0)
+    return marks
+
+
 class Compiler:
     def __init__(self, movie):
         self.movie = movie
@@ -116,11 +131,14 @@ class Compiler:
 
         self.track(world(nodes) for nodes in frames)
         layers = list(group_frames(plan, frames))
-        motions = []
+        motions, blends = [], []
         for index, group in enumerate(plan["groups"]):
             poses, transforms = [], []
+            seen = set()
             for row in layers:
                 nodes = row[index]
+                for n in nodes:
+                    seen |= subtree_blend(n)
                 if nodes and group["motion"]:
                     node, = nodes
                     check(not node.item.filters and not node.item.mask,
@@ -136,8 +154,14 @@ class Compiler:
                         nodes = [replace(n, item=replace(n.item, depth=i))
                                  for i, n in enumerate(nodes, 1)]
                     poses.append(world(nodes))
+            rest = seen - {0}
+            check(len(rest) <= 1 and not (rest and 0 in seen),
+                  f"Mixed blend content {sorted(seen)} in group {group['name']}. "
+                  f"Keep blend layers in their own group.")
             motions.append(transforms)
+            blends.append(next(iter(rest), 0))
             self.track(poses)
+        self.group_blends = blends
 
         tracks = {}
         for sequence, payload in self.tracks:

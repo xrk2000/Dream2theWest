@@ -19,6 +19,11 @@ def angle(degrees):
     return (degrees + 180) % 360 - 180
 
 
+# Flash PlaceObject blend modes with a runtime equivalent. Others (difference,
+# invert, alpha, ...) stay unsupported and fail the build instead of mis-rendering.
+FLASH_BLEND = {3: "multiply", 4: "screen", 8: "additive"}
+
+
 def decompose(m, height):
     # Flash y-down to Rigby y-up. Keep reflections on the Y scale.
     det = m.a*m.d - m.b*m.c
@@ -50,7 +55,7 @@ def bone_motion(transforms, height, fps):
     return setup, {k: v for k, v in curves.items() if len(v) > 1}
 
 
-def assemble(out, plan, tracks, motions):
+def assemble(out, plan, tracks, motions, blends=None):
     import pygame
 
     name = plan["clip"].replace("monster/", "monster").replace("/", "_")
@@ -72,6 +77,10 @@ def assemble(out, plan, tracks, motions):
         title = group["name"]
         check(title != "root" and re.fullmatch(r"[\w-]+", title), f"Unsafe group name {title}")
         meta["group"] = title
+        blend = blends[i-1] if blends and len(blends) > i-1 else 0
+        if blend:
+            check(blend in FLASH_BLEND, f"Blend {blend} at {title} has no runtime mapping")
+            meta["blend"] = blend
         poses, attachments, keys = {}, {}, []
         for index, frame in enumerate(sequence):
             if frame not in poses:
@@ -120,7 +129,7 @@ def assemble(out, plan, tracks, motions):
                 animated_bones=len(animation["bones"]))
 
 
-def convert(out, plan, name):
+def convert(out, plan, name, report=None):
     node = shutil.which("node")
     cli = Path(os.getenv("SWF_RIGBY") or STASH / "rigby2d/bin/rigby.js")
     check(node and cli.is_file(), "Need node and Rigby2D bin/rigby.js (SWF_RIGBY)")
@@ -131,6 +140,17 @@ def convert(out, plan, name):
             subprocess.run([node, cli, *args], cwd=out, stdout=log, stderr=subprocess.STDOUT, check=True)
     atlas = skeleton.with_suffix(".atlas")
     check(skeleton.exists() and atlas.exists(), "Incomplete export, check rigby.log")
+    if report:
+        # rigby.js 不识别 slot blend；把组级混合直接写进运行时用的 skeleton。
+        marks = {t["group"]: t["blend"] for t in report["tracks"] if t.get("blend")}
+        if marks:
+            data = json.loads(skeleton.read_text(encoding="utf8"))
+            slots = data.get("slots", [])
+            index = {s.get("name"): i for i, s in enumerate(slots)}
+            for title, blend in marks.items():
+                check(title in index, f"Missing exported slot {title}")
+                slots[index[title]]["blend"] = FLASH_BLEND[blend]
+            skeleton.write_text(json.dumps(data, separators=(",", ":")), encoding="utf8")
     config = dict(clip=plan["clip"], skeleton=skeleton.name, atlas=atlas.name,
                   animation=plan["clip"].split("/")[-1],
                   library=os.path.relpath(STASH / "skeletal_pixels_v2.dll", out).replace(os.sep, "/"))

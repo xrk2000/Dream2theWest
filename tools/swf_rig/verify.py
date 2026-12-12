@@ -23,11 +23,12 @@ def monster_renderer(job, plan):
     rig.prepare(clip)
 
     def draw(index, right):
-        target = pygame.Surface((width, height), pygame.SRCALPHA)
+        # Additive 槽位必须合成到不透明场景（BlendSnapshot 语义）。
+        target = pygame.Surface((width, height), 0 if rig.additive else pygame.SRCALPHA)
         actor.frame, actor.facing = index+1, 1 if right else -1
         check(rig.draw(actor, target, width-ax if right else ax, ay, 255), "Rig declined clip")
         return target
-    return draw
+    return draw, bool(rig.additive)
 
 
 def preview_renderer(job, plan):
@@ -45,6 +46,7 @@ def preview_renderer(job, plan):
     raster = NativeRaster(job / config["library"], {
         i: (pygame.image.load(job / p.name), p.pma) for i, p in enumerate(atlas.pages)})
     output = RenderOutput()
+    additive = any(slot.blend == "additive" for slot in skeleton.slots)
 
     def draw(index, right):
         pose, state = Pose(skeleton), AnimationState(skeleton)
@@ -52,17 +54,25 @@ def preview_renderer(job, plan):
         state.update(index/plan["fps"])
         state.apply(pose)
         w, h = plan["canvas"]
-        target = pygame.Surface((w, h), pygame.SRCALPHA)
+        # Additive 槽位必须合成到不透明目标，对比口径与 monster_renderer 一致。
+        target = pygame.Surface((w, h), 0 if additive else pygame.SRCALPHA)
         transform = (-1, w, -1, h) if right else (1, 0, -1, h)
         raster.draw(target, output.build(pose, lookup, transform=transform))
         return target
-    return draw
+    return draw, bool(additive)
 
 
-def difference(a, b):
+def difference(a, b, rgb_only=False):
     # Premultiplied RGB on black plus alpha. Ignore undefined RGB in transparent pixels.
+    # Additive 对比仅取 RGB：合成参考轨道在透明画布上烘焙 ADD 会留下不透明黑
+    # （合成目标缺失的已知伪影），加色渲染里黑=零，只有颜色内容可比。
     def channels(s):
-        return np.frombuffer(pygame.image.tobytes(s, "RGBA_PREMULT"), np.uint8).reshape(-1, 4)
+        if not s.get_flags() & pygame.SRCALPHA:
+            staged = pygame.Surface(s.get_size(), pygame.SRCALPHA)
+            staged.blit(s, (0, 0))
+            s = staged
+        rgba = np.frombuffer(pygame.image.tobytes(s, "RGBA_PREMULT"), np.uint8).reshape(-1, 4)
+        return rgba[:, :3] if rgb_only else rgba
     delta = np.abs(channels(a).astype(np.int16) - channels(b))
     error = delta.max(axis=1)
     return dict(max=int(error.max()), over32=int((error > 32).sum()), mae=round(float(delta.mean()), 5))
@@ -92,7 +102,10 @@ def compare(job, plan, out, variant):
     ref = build["tracks"][0]
     track = Track(job, ref["sid"], ref["sequence"])
     monster = plan["clip"].startswith("monster/")
-    draw = (monster_renderer if monster else preview_renderer)(job, plan)
+    if monster:
+        draw, additive = monster_renderer(job, plan)
+    else:
+        draw, additive = preview_renderer(job, plan)
     paths = game_paths(plan, variant)
     size = tuple(plan["canvas"])
     rows = []
@@ -116,9 +129,11 @@ def compare(job, plan, out, variant):
                    clipped=bool(bounds and not source.get_rect().contains(bounds)),
                    game_bounds=list(original.get_bounding_rect()),
                    rig_bounds=list(rendered.get_bounding_rect()),
-                   swf_rig=difference(source, rendered), swf_game=difference(source, original),
-                   rig_game=difference(rendered, original),
-                   mirror=difference(mirrored, pygame.transform.flip(rendered, True, False)))
+                   swf_rig=difference(source, rendered, additive),
+                   swf_game=difference(source, original),
+                   rig_game=difference(rendered, original, additive),
+                   mirror=difference(mirrored, pygame.transform.flip(rendered, True, False),
+                                     additive))
         rows.append(row)
         if row["rig_game"]["over32"] > worst:
             if prev is not None and prev not in picks:
@@ -129,6 +144,7 @@ def compare(job, plan, out, variant):
     summary = dict(clip=plan["clip"], frames=n, variant=variant if monster else None,
                    build_sha256=hashlib.sha256((job / "build.json").read_bytes()).hexdigest(),
                    renderer="SkeletalMonsterRig" if monster else "NativeRaster preview",
+                   additive_compare=additive,
                    clipped_frames=sum(row["clipped"] for row in rows),
                    empty_rig_frames=sum(not row["rig_bounds"][2] for row in rows),
                    sheet_frames=[i+1 for i in sorted(samples)])

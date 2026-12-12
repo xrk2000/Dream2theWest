@@ -86,7 +86,7 @@ Get-Content "$job/check/comparison.json" -Raw | ConvertFrom-Json | Select-Object
 
 差值为预乘 RGB 及 alpha 绝对差。over32 统计任意通道超过 32 的像素，total_over32 跨帧累计，peak_frame 为峰值帧。退出 0 仅表示比较完成。不能用这个数替代画面审阅、实战回归、资源和发布门槛。
 
-**已知边界**　针对已还原 FWS/CWS、DefineSprite、PlaceObject 1–3 和矢量或位图图层。不会运行 ActionScript。ZWS、PlaceObject4、PO1 颜色变换、动态文本、按钮、视频和跨层特殊混合需单独处理。FFDec 支持的滤镜与实际 Flash 可能有差异。Rigby CLI 对这些样例的 JSON 4.3 往返给出 changed 警告。本工具实际导出 4.2，并通过本项目运行时读回。保留原始 .rigby，不用 4.3 往返覆盖工程。
+**已知边界**　针对已还原 FWS/CWS、DefineSprite、PlaceObject 1–3 和矢量或位图图层。不会运行 ActionScript。ZWS、PlaceObject4、PO1 颜色变换、动态文本、按钮和视频需单独处理。混合模式：multiply/screen/additive（Flash 3/4/8）会写入运行时 skeleton 的 slot（additive 走 BlendSnapshot 合成到实时场景；参考轨道在透明画布烘焙 ADD 时黑底是已知伪影，verify 对 additive 仅比 RGB），difference/invert 等其余混合会显式拒绝而不是错画。FFDec 支持的滤镜与实际 Flash 可能有差异。Rigby CLI 对这些样例的 JSON 4.3 往返给出 changed 警告。本工具实际导出 4.2，并通过本项目运行时读回。保留原始 .rigby，不用 4.3 往返覆盖工程。
 
 ## 每次交付
 

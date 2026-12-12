@@ -11,7 +11,8 @@ from unittest.mock import patch
 import pygame
 
 from game import save
-from game.skeletal_monster import SkeletalMonsterRig, _static_swaps
+from game.skeletal_monster import (SkeletalMonsterRegistry, SkeletalMonsterRig,
+                                   _static_swaps)
 
 ROOT = Path(__file__).resolve().parents[1]
 STASH = Path(os.environ.get("SKELETAL_STASH") or ROOT.parent / "spine-animation-stash")
@@ -131,3 +132,30 @@ class MonsterTest(unittest.TestCase):
         with patch.object(rig, "draw") as draw:
             app.draw()
             draw.assert_not_called()
+
+
+class RegistryErrorTest(unittest.TestCase):
+    """清单容错语义：单条失败只记 errors 并回退 PNG，不拖垮其余条目。
+
+    用缺失的配置文件构造失败条目——在加载 DLL/骨架之前就失败，无需素材。
+    """
+
+    def test_broken_entries_recorded_and_skipped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.json"
+            manifest.write_text(json.dumps({"rigs": ["missing.json"]}), encoding="utf8")
+            registry = SkeletalMonsterRegistry(manifest)
+            self.assertEqual(registry.rigs, {})
+            self.assertEqual(len(registry.errors), 1)
+            self.assertEqual(registry.errors[0]["entry"], "missing.json")
+            self.assertTrue(registry.errors[0]["error"])
+            self.assertIsNone(registry.get("monster/6/hit2"))
+
+    def test_empty_manifest_keeps_png_path(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "manifest.json"
+            manifest.write_text(json.dumps({"rigs": []}), encoding="utf8")
+            registry = SkeletalMonsterRegistry(manifest)
+            self.assertEqual(registry.rigs, {})
+            self.assertEqual(registry.errors, [])
+            self.assertFalse(registry.will_draw(SimpleNamespace(type=6, action="hit2")))

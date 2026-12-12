@@ -32,7 +32,7 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--loading-stats", action="store_true",
                    help="print actual per-bundle load seconds/bytes")
     p.add_argument("--skeletal-pilot", type=Path, help="load an experimental single-action visual")
-    p.add_argument("--skeletal-monster", type=Path, help="load an experimental single-monster-action visual")
+    p.add_argument("--skeletal-monster", type=Path, help="load a skeletal monster manifest (one or more migrated actions; failed entries fall back to PNG)")
     return p.parse_args()
 
 

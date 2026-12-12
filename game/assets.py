@@ -231,11 +231,19 @@ class Assets:
         return total
 
     # ------------------------------------------------------------- 动画片段
+    def _skeletal_rigs(self):
+        """注册表或兼容旧式单 rig：返回 {clip_name: rig}。"""
+        sm = self.skeletal_monster
+        if sm is None:
+            return {}
+        if hasattr(sm, "rigs"):
+            return sm.rigs
+        return {sm.clip_name: sm}
+
     def _frame_paths(self, name: str, data: dict):
         if self.skeletal_pilot is not None and name == self.skeletal_pilot.clip_name:
             return ()
-        if (self.skeletal_monster is not None
-                and name == self.skeletal_monster.clip_name):
+        if name in self._skeletal_rigs():
             return ()
         return data["frames"]
 
@@ -259,8 +267,9 @@ class Assets:
             logical_frames=int(data.get("logical_frames", len(data["frames"]))),
         )
 
-        if self.skeletal_monster and name == self.skeletal_monster.clip_name:
-            self.skeletal_monster.prepare(clip)
+        rig = self._skeletal_rigs().get(name)
+        if rig is not None:
+            rig.prepare(clip)
         return clip
 
     def _load_clips(self) -> None:

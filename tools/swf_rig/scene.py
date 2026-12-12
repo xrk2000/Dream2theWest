@@ -210,8 +210,12 @@ def group_frames(plan, frames):
                     if (key.rpartition("/")[0] == other.rpartition("/")[0] and
                             obj.depth < sibling.item.depth <= obj.mask):
                         check(owner.get(other) == i, f"Split mask at {key}")
-            check(obj.blend <= 1 or len(groups) == 1,
-                  f"Blend {obj.blend} crosses layers at {key}. Keep together or handle manually.")
+            if obj.blend > 1:
+                # 混合层必须独占一组：组轨道单独烘焙，slot 按层携带 blend，
+                # 运行时按 slot 混合合成到场景（跨组混合会丢合成目标）。
+                check(len(groups[owner[key]]["paths"]) == 1,
+                      f"Blend {obj.blend} at {key} needs its own single-path group. "
+                      f"Expand it or keep it alone.")
             layers[i].append(node)
         yield layers
     check(set(owner) == seen, f"Unused layer paths {set(owner)-seen}")

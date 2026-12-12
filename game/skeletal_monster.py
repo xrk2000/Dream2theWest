@@ -30,10 +30,16 @@ def _static_swaps(animation):
 
 
 class SkeletalMonsterRig:
-    def __init__(self, config_path):
-        config_path = Path(config_path).resolve()
-        config = json.loads(config_path.read_text(encoding="utf-8"))
-        root = config_path.parent
+    def __init__(self, config, base_dir=None):
+        if isinstance(config, (str, Path)):
+            cfg_path = Path(config).resolve()
+            config = json.loads(cfg_path.read_text(encoding="utf-8"))
+            root = Path(base_dir).resolve() if base_dir is not None else cfg_path.parent
+        else:
+            if base_dir is None:
+                raise ValueError("inline config requires base_dir")
+            root = Path(base_dir).resolve()
+        self.root = root
         runtime = config.get("runtime")
         if runtime is None:
             # 缺省使用入仓的 vendor 副本；配置项保留为实验覆盖入口。
@@ -165,3 +171,84 @@ class SkeletalMonsterRig:
             body.set_alpha(alpha)
         surface.blit(body, (round(sx - ax), round(sy - clip.anchor_y)))
         return True
+
+
+class SkeletalMonsterRegistry:
+    """Per-action registry of SkeletalMonsterRig keyed by monster/{type}/{action}.
+
+    The master manifest references one config per action: a path (relative to the
+    manifest directory) or an inline mapping. A failing entry — including a
+    duplicate clip key — is recorded in ``errors`` and skipped so that action
+    falls back to PNG (for duplicates the first rig wins). The host is
+    expected to surface ``errors``; the production smoke requires it empty.
+    An empty manifest keeps the plain PNG path.
+    """
+
+    def __init__(self, manifest_path):
+        path = Path(manifest_path).resolve()
+        data = json.loads(path.read_text(encoding="utf-8"))
+        self.root = path.parent
+        self.rigs: dict[str, SkeletalMonsterRig] = {}
+        self.errors: list[dict] = []
+        if isinstance(data, dict) and "rigs" in data:
+            entries = data["rigs"]
+        elif isinstance(data, list):
+            entries = data
+        else:
+            entries = [data]
+        for entry in entries:
+            # 条目来自 json.loads，只可能是 str/dict；label 仅用于错误上报。
+            if isinstance(entry, dict):
+                label = entry.get("clip", "?")
+            else:
+                label = str(entry)
+            try:
+                if isinstance(entry, str):
+                    rig = SkeletalMonsterRig((self.root / entry).resolve())
+                else:
+                    rig = SkeletalMonsterRig(entry, base_dir=self.root)
+                if rig.clip_name in self.rigs:
+                    raise ValueError(f"duplicate clip {rig.clip_name}")
+                self.rigs[rig.clip_name] = rig
+            except Exception as exc:  # 单条失败只回退该动作，不拖垮其余。
+                self.errors.append({"entry": str(label), "error": str(exc)})
+
+    @property
+    def clip_names(self):
+        return list(self.rigs)
+
+    def get(self, clip_name):
+        return self.rigs.get(clip_name)
+
+    # 单动作门面：清单只有一条记录时，让既有单 clip 工具（verify_monster、
+    # probe_monster、release_check）无需改动即可继续工作。
+    @property
+    def clip_name(self):
+        return next(iter(self.rigs)) if len(self.rigs) == 1 else None
+
+    @property
+    def action(self):
+        rig = next(iter(self.rigs.values())) if len(self.rigs) == 1 else None
+        return rig.action if rig is not None else None
+
+    @property
+    def enemy_type(self):
+        rig = next(iter(self.rigs.values())) if len(self.rigs) == 1 else None
+        return rig.enemy_type if rig is not None else None
+
+    def _key(self, monster):
+        return f"monster/{getattr(monster, 'type', None)}/{getattr(monster, 'action', None)}"
+
+    def will_draw(self, monster) -> bool:
+        return self._key(monster) in self.rigs
+
+    def prepare(self, clip):
+        rig = self.rigs.get(clip.name)
+        if rig is not None:
+            rig.prepare(clip)
+
+    def draw(self, monster, surface, sx, sy, alpha) -> bool:
+        rig = self.rigs.get(self._key(monster))
+        if rig is None:
+            return False
+        return rig.draw(monster, surface, sx, sy, alpha)

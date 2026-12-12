@@ -41,7 +41,10 @@ app = GameApp(headless=True, audio=False, level_id="1-1",
               skeletal_monster_path=CONFIG)
 app.start_battle(saved_player=default_player())
 world = getattr(app.battle, "world", app.battle)
-rig = app.assets.skeletal_monster
+sm = app.assets.skeletal_monster
+assert sm is not None
+# 注册表按动作取对应 rig；兼容旧式单 rig 对象。
+rig = sm.get(clip_name) if hasattr(sm, "get") else sm
 assert rig is not None
 player = app.battle.player
 
