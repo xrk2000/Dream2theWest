@@ -2019,8 +2019,17 @@ class Player:
         if pilot is not None and pilot.draw(surface, self.anim, sx, sy, self.facing,
                                             self.weapon_id, alpha, flash):
             return
-        paper = getattr(self.assets, "paperdoll", None)
         action = self.anim.clip.name.rsplit("/", 1)[-1] if self.anim.clip else ""
+        # P2.2 英雄骨骼路径：提名动作（P2 仅 wait）由注册表整动作接管；
+        # 成功即不叠纸娃娃/嵌套特效（特效已烘焙进母带合成图），
+        # 返回 False（未提名/未发布/缺件）时整体落回旧路径。
+        hero = getattr(self.assets, "skeletal_hero", None)
+        if hero is not None and self.assets.hero_entry(f"{self.hero}/{action}") is not None:
+            if hero.draw(f"{self.hero}/{action}", self.anim.frame_index + 1,
+                         self.cloth_id, self.weapon_id, surface, sx, sy,
+                         self.facing, alpha, flash=flash):
+                return
+        paper = getattr(self.assets, "paperdoll", None)
         jump2 = action == "jump2"
         # 受击第 1 段的第 3 帧与受击第 2 段的第 2 帧会覆盖装备层帧：
         # 让装备外观切到第 2 套（共 6 种变体），具体映射见

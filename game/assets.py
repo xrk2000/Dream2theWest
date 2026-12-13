@@ -148,11 +148,28 @@ class Animation:
 
 
 class Assets:
+    # P2 提名清单：只启用 wait（jump2/hurt 归 P3A/P3B，walk 等恒走旧路径）。
+    HERO_ACTIONS = ("wukong/wait",)
+
+    def hero_entry(self, hero_action: str):
+        """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
+
+        三入口（战斗/背包/片头）共用此判定：准备失败时 app 已把
+        skeletal_hero 置 None，三处一起回退。
+        """
+        reg = self.skeletal_hero
+        if reg is None or hero_action not in self.HERO_ACTIONS:
+            return None
+        return reg.get(hero_action)
+
     def __init__(self, root: Path = ASSETS_DIR, audio: bool = True, defer: bool = False,
-                 skeletal_pilot=None, skeletal_monster=None):
+                 skeletal_pilot=None, skeletal_monster=None, skeletal_hero=None):
         self.root = root
         self.skeletal_pilot = skeletal_pilot
         self.skeletal_monster = skeletal_monster
+        # P2.1 英雄骨骼注册表（--skeletal-hero）；None = 英雄不可用，
+        # 战斗/背包/片头三入口一起走旧路径。
+        self.skeletal_hero = skeletal_hero
         self.manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
         self.clips: dict[str, Clip] = {}
         self.fx_clips: dict[str, Clip] = {}
@@ -175,6 +192,8 @@ class Assets:
         self._load_clips()
         self._load_images()
         self._load_fx_defs()
+        if self.skeletal_hero is not None:
+            self.skeletal_hero.preload()
         if audio:
             self._init_audio()
 
@@ -198,6 +217,11 @@ class Assets:
             total += fx_path.stat().st_size
         audio_files = self._audio_files() if bundle.audio else []
         total += sum(p.stat().st_size for _, p in audio_files)
+        # 英雄附件只挂 role 步（key=2）统计与加载一次：挂在每个步会让
+        # total 在其余步重复计入同一批 PNG，进度与 --loading-stats 失真。
+        hero_pngs = (self.skeletal_hero.png_paths()
+                     if self.skeletal_hero is not None and bundle.key == 2 else [])
+        total += sum(p.stat().st_size for p in hero_pngs)
 
         done = 0
 
@@ -219,6 +243,9 @@ class Assets:
             if rel not in self.images:
                 self.images[rel] = pygame.image.load(str(self.root / rel)).convert_alpha()
             report(os.path.getsize(self.root / rel))
+        if self.skeletal_hero is not None and bundle.key == 2:
+            # 英雄附件 PNG 计入进度与 --loading-stats 字节口径（仅 role 步）。
+            self.skeletal_hero.preload(report)
         if bundle.fx_defs:
             self._load_fx_defs()
             if fx_path.exists():

@@ -579,7 +579,22 @@ def draw_opening(surface: pygame.Surface, assets: Assets, hero: str = "wukong",
         draw_text(surface, assets.font_for(line, 22), line,
                   (WIDTH // 2, 210 + i * 46), (235, 235, 220), anchor="center")
     clip = assets.clips.get(f"{'tangseng' if hero == 'tangseng' else 'wukong'}/wait")
-    if clip:
+    hero_name = "tangseng" if hero == "tangseng" else "wukong"
+    entry = assets.hero_entry(f"{hero_name}/wait")
+    if entry is not None:
+        # P2.7 备用片头英雄分支：公开 API 取静态首帧、只翻转一次（朝左）、
+        # 1.7× 缩放；脚中心与旧路径同点（旧帧顶 340 + 帧高×1.7）。
+        # 不读 clip.frames：叙事素材缺失时旧帧可能不存在，英雄分支仍出图。
+        surf, _anchor = entry.compose(1, 1, 1, -1)
+        frame_h = clip.height if clip is not None else 140
+        foot_y = 340 + round(frame_h * 1.7)
+        surf = pygame.transform.scale(
+            surf, (max(1, round(surf.get_width() * 1.7)),
+                   max(1, round(surf.get_height() * 1.7))))
+        # 落点统一走 entry.blit_pos（脚中心注册），不手抄公式。
+        bx, by = entry.blit_pos(WIDTH // 2, foot_y, -1, 1.7)
+        surface.blit(surf, (round(bx), round(by)))
+    elif clip:
         frame = pygame.transform.flip(clip.frames[0], True, False)
         frame = pygame.transform.scale(
             frame, (max(1, int(frame.get_width() * 1.7)),

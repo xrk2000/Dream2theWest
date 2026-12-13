@@ -176,10 +176,22 @@ def build_preview_surface(assets: Any, hero: str, frame: int,
                           cloth_id: int, weapon_id: int) -> pygame.Surface:
     """背包「人物预览」：战斗站立动作的合成图，朝左、不做镜像。
 
-    合成后按 ``PREVIEW_ART_BBOX`` 裁边：预览用的站立美术金箍棒比背包里的待机
-    美术长 17px，会压到第一个装备槽；裁掉的只是多出来的部分，四边与实机测得的
-    包围盒对齐。
+    英雄骨骼路径（P2.5）：不读旧 clip.frames、不叠纸娃娃；master 合成图
+    脚中心落在 (PREVIEW_OX, PREVIEW_OY)（与旧路径 anchor 约定同点）。
+    合成后按 ``PREVIEW_ART_BBOX`` 裁边：预览用的站立美术金箍棒比背包里的
+    待机美术长 17px，会压到第一个装备槽；裁掉的只是多出来的部分，四边与
+    实机测得的包围盒对齐。英雄分支沿用同一裁边规则。
     """
+    entry = assets.hero_entry(f"{hero}/wait")
+    if entry is not None:
+        tmp = pygame.Surface((PREVIEW_W, PREVIEW_H), pygame.SRCALPHA)
+        surf, _anchor = entry.compose(frame + 1, cloth_id, weapon_id, -1)
+        bx, by = entry.blit_pos(PREVIEW_OX, PREVIEW_OY, -1)
+        tmp.blit(surf, (round(bx), round(by)))
+        if PREVIEW_SCALE != 1.0:
+            tmp = pygame.transform.smoothscale(
+                tmp, (round(PREVIEW_W * PREVIEW_SCALE), round(PREVIEW_H * PREVIEW_SCALE)))
+        return _clip_preview_to_art_bbox(tmp, hero)
     clip = assets.clips[f"{hero}/wait"]
     index = min(max(frame, 0), len(clip.frames) - 1)
     tmp = pygame.Surface((PREVIEW_W, PREVIEW_H), pygame.SRCALPHA)
@@ -861,13 +873,18 @@ class Backpack:
         assets = self.app.assets
         hero = self._hero()
         clip = assets.clips.get(f"{hero}/wait")
-        if clip is None or not clip.frames:
+        entry = assets.hero_entry(f"{hero}/wait")
+        # 英雄分支不依赖旧 clip 帧表（P2.5：去掉「无旧图提前返回」对英雄
+        # 的约束）；唐僧等未提名英雄仍走旧路径并保留提前返回——含
+        # 「clip 存在但帧表空」的守卫，避免下方 clip.frames[-1] 越界。
+        if entry is None and (clip is None or not clip.frames):
             return
         # 悟空待机动画 62 帧（24fps，约 2.583s 一轮），唐僧待机只有 1 帧、
         # 保持静止；装备层固定在当前外观帧上（上衣映射到 cloth1..4 与头部，
         # 武器映射到 weapon1），所以换装只换外观，不会轮播装备帧。
-        frame = preview_frame_index(hero, len(clip.frames), self.preview_t,
-                                    clip.fps or PREVIEW_FPS)
+        frames_n = entry.frames if entry is not None else len(clip.frames)
+        fps = (clip.fps if clip is not None else PREVIEW_FPS) or PREVIEW_FPS
+        frame = preview_frame_index(hero, frames_n, self.preview_t, fps)
         equipment = self._equipment()
         cloth_id = appearance_id(equipment.get("zbfj"))
         weapon_id = appearance_id(equipment.get("zbwq"))

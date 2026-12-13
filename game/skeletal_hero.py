@@ -72,6 +72,14 @@ class HeroActionEntry:
         self.anchor = tuple(data["anchor"])
         # 预留（P1B.3 烘入效果/画布偏移）：随 JSON 透传，运行时暂未读取。
         self.shift = tuple(data.get("shift", [0, 0]))
+        # 游戏接线坐标（P2/P1D.2）：master 原点在旧路径落在 (sx+delta) 处；
+        # delta = root_matrix(plan).t − anchor = shift + body 平移。
+        # 仅留档：运行时注册走 game_feet/blit_pos，本字段无消费方。
+        self.root_delta = tuple(data.get("root_delta",
+                                         [self.shift[0], self.shift[1]]))
+        # 脚中心注册点（master 空间）：旧 clip anchor 即此约定；绘制时把该点
+        # 放到 (sx, sy)，镜像轴同样过该点（见 blit_pos）。
+        self.game_feet = tuple(data.get("game_feet", [0.0, 0.0]))
         self.base_dir = Path(base_dir)
         self.attach = export["attachments"]
         self._data_rows = data["frames_data"]
@@ -191,6 +199,25 @@ class HeroActionEntry:
             self._surface_cache[art_key] = surf
         return surf
 
+    def preload(self, report=None):
+        """P2.1 启动接线：把本条目引用的附件全部预载入缓存。
+
+        report 回调收到每个 PNG 的字节数，与 Assets.load_step 的进度口径一致。
+        """
+        seen = set()
+        for row in self._data_rows:
+            for e in row["entries"]:
+                key = e.get("art")
+                if not key or key in seen or key not in self.attach:
+                    continue
+                seen.add(key)
+                meta = self.attach[key]
+                if meta.get("png") is None:
+                    continue
+                self.art_surface(key)
+                if report is not None:
+                    report((self.base_dir / "attachments" / meta["png"]).stat().st_size)
+
     # ------------------------------------------------------------ 合成
     def compose(self, frame, cloth, weapon, facing=1, bake=0):
         """合成画布（缓存）。返回 (surface, anchor_in_canvas)；facing<0 整画布镜像。"""
@@ -226,6 +253,19 @@ class HeroActionEntry:
         """透明快照 = 生成时画布的不可变副本（之后换装不影响）。"""
         surface, anchor = self.compose(frame, cloth, weapon, facing, bake)
         return surface.copy(), anchor
+
+    def blit_pos(self, sx: float, sy: float, facing: int = 1, scale: float = 1.0):
+        """合成画布相对游戏注册点 (sx, sy) 的 blit 原点。
+
+        master 脚中心 (game_feet) 落在 (sx, sy)；facing<0 时镜像轴同样过该点
+        （画布先左右翻转再平移，故朝向切换不改变落脚位置）。scale 用于片头
+        等放大场景：脚中心与画布整体同比例放大。
+        """
+        fx, fy = self.game_feet
+        ox0, oy0 = self.ox0, self.oy0
+        w = self.size[0]
+        cx = (fx + ox0) if facing > 0 else (w - fx - ox0)
+        return (sx - scale * cx, sy - scale * (fy + oy0))
 
     def _placed(self, base, layer):
         """按世界矩阵把附件摆到画布：返回 (transformed, (x, y))。"""
@@ -294,16 +334,49 @@ class SkeletalHeroRegistry:
     def will_draw(self, hero_action):
         return hero_action in self.entries
 
+    def png_paths(self):
+        """全部已发布条目引用的附件 PNG 路径（去重），用于启动进度统计。"""
+        seen = set()
+        out = []
+        for entry in self.entries.values():
+            for row in entry._data_rows:
+                for e in row["entries"]:
+                    key = e.get("art")
+                    if not key or key in seen:
+                        continue
+                    meta = entry.attach.get(key)
+                    if meta and meta.get("png") is not None:
+                        seen.add(key)
+                        out.append(self.base_dir / "attachments" / meta["png"])
+        return out
+
+    def preload(self, report=None):
+        for entry in self.entries.values():
+            entry.preload(report)
+
     def draw(self, hero_action, frame, cloth, weapon, surface, sx, sy,
-             facing=1, alpha=255, bake=0):
-        """绘制单帧；查无条目返回 False（调用方回退旧路径）。"""
+             facing=1, alpha=255, bake=0, flash=None):
+        """绘制单帧；查无条目返回 False（调用方回退旧路径）。
+
+        flash 与旧 pilot 同口径：对合成画布整幅 BLEND_RGBA_ADD 叠色
+        （受击闪白等），不进缓存键。
+        """
         entry = self.entries.get(hero_action)
         if entry is None:
             return False
-        canvas, anchor = entry.compose(frame, cloth, weapon, facing, bake)
+        # anchor 是 master 原点语义（导出字段），运行时注册统一走 blit_pos，
+        # 此处显式弃用。
+        canvas, _anchor = entry.compose(frame, cloth, weapon, facing, bake)
         image = canvas
-        if alpha < 255:
+        if flash is not None:
             image = canvas.copy()
+            overlay = pygame.Surface(image.get_size(), pygame.SRCALPHA)
+            overlay.fill((*flash, 0))
+            image.blit(overlay, (0, 0), special_flags=pygame.BLEND_RGBA_ADD)
+        if alpha < 255:
+            if image is canvas:
+                image = canvas.copy()
             image.set_alpha(alpha)
-        surface.blit(image, (round(sx - anchor[0]), round(sy - anchor[1])))
+        bx, by = entry.blit_pos(sx, sy, facing)
+        surface.blit(image, (round(bx), round(by)))
         return True

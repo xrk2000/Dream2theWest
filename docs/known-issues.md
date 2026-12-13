@@ -4,16 +4,16 @@
 简单可修项已直接修复并随本文件同批提交；本文件只收录需要设计决策、较大测试投入
 或明确触发条件才值得动手的条目。
 
-最近更新：2026-12-13（英雄骨骼 P1A/P1B 批次 review 之后）
+最近更新：2026-12-14（英雄骨骼 P2 集成接线批次 review 之后）
 
 ## tools/swf_rig/
 
 ### 0. hero_export 未入转换器手册
-- **现状**：`tools/swf_rig/README.md` 只覆盖 inspect/build/verify，新增的
-  hero_export（P1A 导出、--inject 故障注入自证）未写入手册。
-- **不修原因**：手册章节结构（子命令手册 vs 管线工具）需团队定；P2 接线
-  时文档会整体翻新。
-- **解决条件**：P2 英雄运行时接线时随文档翻新补章。
+- **现状**：`tools/swf_rig/README.md` 只覆盖 inspect/build/verify，hero_export
+  （P1A 导出、--no-art、--inject 故障注入自证）未写入手册。P2 接线已落地，
+  本条原定解决条件已过期。
+- **不修原因**：手册章节结构（子命令手册 vs 管线工具）需团队定。
+- **解决条件**：下一次文档翻新时补章；短期以 P1/P2 作业报告为准。
 
 ### 0b. compiler_build 复刻 render.Compiler.build 的 SWF 头组装
 - **现状**：hero_export.compiler_build 自行组装 SWF 文件头（docstring 已
@@ -93,11 +93,28 @@
 
 ### 9. 英雄注册表的测试分支缺口
 - **现状**：`game/skeletal_hero.py` 的 `_require_art`"PNG 文件缺失"分支
-  （现只测了未知附件键）、非 loop 动作的帧号钳制分支、`MAX_CACHE` 驱逐、
-  `draw()` 实际 blit 位置均未覆盖；合成 fixture 已具备，补齐成本低但
-  优先级排在 P2 接线之后。
-- **不修原因**：P2 接线（player 集成）才是下一道关口，届时断言形态会变。
-- **解决条件**：P2 接线批次内随集成测试补齐。
+  （现只测了未知附件键）、非 loop 动作的帧号钳制分支、`MAX_CACHE` 驱逐
+  尚未覆盖；P2 批次已补 `tests/test_hero_integration.py`（blit_pos 脚注册、
+  背包预览英雄分支、导出结构钉），像素摆位代数已有咬合断言。
+- **不修原因**：GameApp 接线层（prepare 循环、48 守卫、PilotConflict→
+  整体置 None、stderr 上报）的 in-repo 单测仍缺，目前靠作业目录
+  `verify_forms.py`/`p2_failure_drills.py` 演练补偿。
+- **解决条件**：P3A 扩提名清单前补接线层单测（可复用
+  test_hero_integration 的合成导出 fixture）。
+
+### 9b. 外观预热依赖 f1 全部件事实
+- **现状**：启动 48 组合守卫用 f1 合成预热全部外观 PNG，恰好因 wait 的
+  f1 含全部 cloth part 与武器行而完备；未来动作若 f1 不含某 part，
+  该 part 将运行时懒加载且不被守卫验证。
+- **不修原因**：当前唯一提名词 wait 已实测成立；改"按全帧 art 键集
+  验证+预热"属 P3A 扩清单时的必改项。
+- **解决条件**：P3A 把 jump2/hurt 加入提名清单前重写守卫的键集来源。
+
+### 9c. test_blit_pos 断言与实现同式
+- **现状**：`test_hero_integration` 的 blit_pos 断言是公式同式重述，对
+  "语义选错"（如误用 manifest anchor）不敏感。
+- **不修原因**：像素级独立期望值需要手工推导锚点场景，收益中等。
+- **解决条件**：P3A 接线回归时补一条独立推导的期望像素位置断言。
 
 ### 10. hero_export 共享标记的固有局限（备查）
 - **现状**：登记标记用纯品红 (255,0,255,255)；若某附件内容本身含该

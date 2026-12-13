@@ -33,6 +33,8 @@ def parse_args() -> argparse.Namespace:
                    help="print actual per-bundle load seconds/bytes")
     p.add_argument("--skeletal-pilot", type=Path, help="load an experimental single-action visual")
     p.add_argument("--skeletal-monster", type=Path, help="load a skeletal monster manifest (one or more migrated actions; failed entries fall back to PNG)")
+    p.add_argument("--skeletal-hero", type=Path,
+                   help="load the hero skeletal export (P2: wait/jump2/hurt registry; dev-only)")
     p.add_argument("--hero-baseline", type=Path,
                    help="record P0.6 fixed-input behavior scenarios to this JSON (headless, isolated saves)")
     return p.parse_args()
@@ -65,6 +67,9 @@ def run(args: argparse.Namespace) -> None:
             if args.skeletal_monster is not None:
                 raise SystemExit("发布包已内置怪物骨骼 rig，--skeletal-monster 仅用于开发运行")
             args.skeletal_monster = release
+        if args.skeletal_hero is not None:
+            # 英雄骨骼表是开发期证据链的一部分，发布包不内置（P2.9 启用守卫）。
+            raise SystemExit("发布包不内置英雄骨骼表，--skeletal-hero 仅用于开发运行")
 
     show_loading = None
     if args.no_loading:
@@ -75,7 +80,8 @@ def run(args: argparse.Namespace) -> None:
                   start_level=args.level, level_id=args.level_id,
                   fullscreen=args.fullscreen, show_loading=show_loading,
                   loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot,
-                  skeletal_monster_path=args.skeletal_monster)
+                  skeletal_monster_path=args.skeletal_monster,
+                  skeletal_hero_path=args.skeletal_hero)
     if args.check_equipment:
         from game.release_check import check_equipment
 

@@ -376,7 +376,13 @@ def main(argv=None):
         export["actions"][f"wukong/{action}"] = dict(
             frames=frames_n, loop=bool(info.get("loop", True)),
             canvas=[info["width"], info["height"]],
-            anchor=[info["anchor_x"], info["anchor_y"]], shift=[0, -45],
+            # 游戏接线坐标（P1D.2）：旧 clip 以 (sx−anchor_x, sy−anchor_y) 贴 PNG，
+            # PNG 内 master 原点位于 root_matrix(plan) 的平移处；故英雄画布贴到
+            # (sx + delta, sy + delta) 时 master 原点与旧路径完全同点。
+            # delta = root.t − anchor = (shift_x+body_tx, shift_y+body_ty)。
+            root_delta=[round(root.x - plan["anchor"][0], 4),
+                        round(root.y - plan["anchor"][1], 4)],
+            anchor=[info["anchor_x"], info["anchor_y"]], shift=list(plan["shift"]),
             sprite=sprite, frames_data=bindings)
     for key, (action, where, _nodes, sym) in all_art.items():
         export["attachments"].setdefault(key, dict(source=f"{action}:{where}",
@@ -405,6 +411,28 @@ def main(argv=None):
     if not args.no_art:
         for key, meta in render_art(movie, out, all_art).items():
             export["attachments"][key].update(meta)
+    # P1D.2 游戏注册点：旧 clip 的 anchor 是「身体脚中心」约定（wait anchor
+    # (40.5,135.2) ≈ 旧版裸身 PNG 内容中心 (39.5,139)）。英雄路径把 master 空间
+    # 身体脚中心放到 (sx, sy)；game_feet = 第 1 帧 body 层世界包围盒的
+    # (中心 x, 底边 y)。画布边距 (ox0/oy0) 只影响裁切，不影响注册。
+    for name, act in export["actions"].items():
+        mnx = mny = 1e9
+        mxx = mxy = -1e9
+        for entry in act["frames_data"][0]["entries"]:
+            if entry.get("role") != "body":
+                continue
+            meta = export["attachments"].get(entry.get("art") or "")
+            if not meta or meta.get("size") in (None, [0, 0]):
+                continue
+            w, h = meta["size"]
+            px, py = meta["pivot"]
+            a, b, c, d, x, y = entry["world"]
+            for lx, ly in ((-px, -py), (w - px, -py), (-px, h - py), (w - px, h - py)):
+                wx, wy = a * lx + c * ly + x, b * lx + d * ly + y
+                mnx, mxx = min(mnx, wx), max(mxx, wx)
+                mny, mxy = min(mny, wy), max(mxy, wy)
+        if mnx < 1e9:
+            act["game_feet"] = [round((mnx + mxx) / 2, 2), round(mxy, 2)]
     if args.inject == "unknown_art":
         for frame in export["actions"]["wukong/wait"]["frames_data"]:
             for entry in frame["entries"]:

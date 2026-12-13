@@ -35,7 +35,7 @@ class GameApp:
                  start_level: int | None = None, level_id: str = "1-1",
                  fullscreen: bool = False, show_loading: bool | None = None,
                  loading_stats: bool = False, skeletal_pilot_path=None,
-                 skeletal_monster_path=None):
+                 skeletal_monster_path=None, skeletal_hero_path=None):
         self.headless = headless
         self.start_level = start_level
         self.level_id = level_id
@@ -65,6 +65,48 @@ class GameApp:
                       f"{item['entry']}: {item['error']}", file=sys.stderr)
         else:
             self.skeletal_errors = []
+        hero_rig = None
+        self.hero_errors = []
+        if skeletal_hero_path is not None:
+            from .skeletal_hero import SkeletalHeroRegistry
+
+            # 旧 jump2 pilot 占用的 clip 由注册表 pilot_clips 明确拒绝争用。
+            # 注意与 monster 的口径差异（有意）：hero 构造期 errors（非提名
+            # 动作损坏）保持静默——单动作共存契约允许未提名的动作不可用；
+            # 只有提名清单内的失败才经 hero_errors 上报并整体停用。
+            hero_rig = SkeletalHeroRegistry(
+                skeletal_hero_path,
+                pilot_clips=({pilot.clip_name} if pilot is not None else set()))
+            for action in Assets.HERO_ACTIONS:
+                try:
+                    hero_rig.prepare(action)
+                except Exception as exc:  # 与怪物注册表同口径：记条目不拖垮启动
+                    self.hero_errors.append({"entry": action, "error": str(exc)})
+            # P2.9 启用守卫：对每个提名动作做 48 种外观组合（cloth 1-6 ×
+            # weapon 1-8）合成，任一缺件即整体不启用（三入口一起回退旧路径）。
+            # 遍历提名清单而非只查首个：P3A 扩清单时守卫面自动跟随。
+            for name in Assets.HERO_ACTIONS:
+                if self.hero_errors:
+                    break
+                entry = hero_rig.get(name)
+                if entry is None:  # prepare 已失败的条目，错误已记录
+                    continue
+                for cloth in range(1, 7):
+                    for weapon in range(1, 9):
+                        try:
+                            entry.compose(1, cloth, weapon)
+                        except Exception as exc:
+                            self.hero_errors.append(
+                                {"entry": f"{name} f1 ({cloth},{weapon})",
+                                 "error": str(exc)})
+                            break
+                    if self.hero_errors:
+                        break
+            if self.hero_errors:
+                for item in self.hero_errors:
+                    print(f"[skeletal-hero] entry failed: "
+                          f"{item['entry']}: {item['error']}", file=sys.stderr)
+                hero_rig = None
         if show_loading is None:
             # 无窗口的工具与测试不需要启动加载画面；真正显示窗口时才需要，
             # 加载进度条也只在窗口模式下出现。
@@ -76,14 +118,14 @@ class GameApp:
             self.assets = load_assets_with_loading(
                 self.screen, self.loading, audio=audio,
                 assets=Assets(defer=True, skeletal_pilot=pilot,
-                              skeletal_monster=monster_rig),
+                              skeletal_monster=monster_rig, skeletal_hero=hero_rig),
                 print_stats=loading_stats,
             )
         else:
             if show_loading:
                 self._draw_boot_loading()
             self.assets = Assets(audio=audio, skeletal_pilot=pilot,
-                                     skeletal_monster=monster_rig)
+                                 skeletal_monster=monster_rig, skeletal_hero=hero_rig)
         self.settings = load_settings()
         self.assets.muted = bool(self.settings.get("muted", False))
         self.assets.music_volume = float(self.settings.get("music", 0.35))
