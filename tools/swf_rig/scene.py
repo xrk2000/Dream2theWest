@@ -110,16 +110,23 @@ def resolve(movie, sid, frame, clocks, path="", stack=(), budget=None, extra=0, 
         if movie.defs[obj.symbol][0] == 39:
             n = len(movie.timeline(obj.symbol).frames)
             clock = clocks.get(f"{key}@{obj.symbol}", clocks.get(key, {}))
-            check(set(clock) <= {"mode", "offset"}, f"Unknown clock option {key}")
+            check(set(clock) <= {"mode", "offset", "free_children"}, f"Unknown clock option {key}")
             mode = clock.get("mode", "loop")
             offset = clock.get("offset", 0)
             check(type(offset) is int and mode in ("hold", "loop", "freeze"), f"Bad clock {key}")
+            free_children = bool(clock.get("free_children", False))
+            check(not free_children or mode == "freeze", f"free_children requires freeze at {key}")
             tick = age + offset
             if mode == "freeze":
                 check(0 <= offset < n, f"Invalid frozen frame {offset+1} at {key}@{obj.symbol}")
                 tick = offset
             subframe = 1 + (tick % n if mode == "loop" else min(n-1, max(0, tick)))
-            carry = max(0, tick-n+1) if mode == "hold" or (mode == "loop" and n == 1) else 0
+            if mode == "freeze" and free_children:
+                # 外观帧冻结，但后代按节点真实年龄继续推进（武器 8 的
+                # 176/175/174/173 自由播放时钟；父级重放置时随 age 归零）。
+                carry = age
+            else:
+                carry = max(0, tick-n+1) if mode == "hold" or (mode == "loop" and n == 1) else 0
             children = resolve(movie, obj.symbol, subframe, clocks, key, stack+(sid,), budget,
                                carry, hide)
         nodes.append(Node(obj, subframe, children, age))

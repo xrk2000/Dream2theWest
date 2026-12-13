@@ -33,6 +33,8 @@ def parse_args() -> argparse.Namespace:
                    help="print actual per-bundle load seconds/bytes")
     p.add_argument("--skeletal-pilot", type=Path, help="load an experimental single-action visual")
     p.add_argument("--skeletal-monster", type=Path, help="load a skeletal monster manifest (one or more migrated actions; failed entries fall back to PNG)")
+    p.add_argument("--hero-baseline", type=Path,
+                   help="record P0.6 fixed-input behavior scenarios to this JSON (headless, isolated saves)")
     return p.parse_args()
 
 
@@ -41,6 +43,10 @@ def main() -> None:
     if args.check_equipment:
         # 隔离回归在无窗口、无音频环境运行；存档目录的临时隔离由
         # release_check.check_equipment 内部完成（patch save 模块本身）。
+        args.headless = True
+        args.no_audio = True
+    if args.hero_baseline:
+        # 行为回放同样无窗口、无音频；存档隔离由 hero_record 内部完成。
         args.headless = True
         args.no_audio = True
     run(args)
@@ -74,6 +80,10 @@ def run(args: argparse.Namespace) -> None:
         from game.release_check import check_equipment
 
         check_equipment(app, args.check_equipment)
+    elif args.hero_baseline:
+        from game.hero_record import record_all
+
+        record_all(args.hero_baseline, app)
     elif args.headless:
         app.run_headless(args.seconds, args.screenshot, battle=args.battle, demo=args.demo)
     else:

@@ -24,8 +24,13 @@ def inspect(args):
     plan["hide"] = args.hide
     for choice in args.freeze:
         path, eq, frame = choice.partition("=")
+        frame, colon, tag = frame.partition(":")
+        check(not colon or tag == "free", f"Unknown freeze suffix :{tag} (use :free)")
         check(path not in plan["clocks"], f"Duplicate freeze at {path}")
-        plan["clocks"][path] = dict(mode="freeze", offset=int(frame)-1 if eq else 0)
+        clock = dict(mode="freeze", offset=int(frame)-1 if eq else 0)
+        if tag == "free":
+            clock["free_children"] = True
+        plan["clocks"][path] = clock
     frames, detail = sample(movie, plan, inspect=True)
     items = [item for f in frames for item in split(f, args.expand)]
     plan["groups"] = auto_groups(items, args.motion)
@@ -100,8 +105,9 @@ def main():
     motion.add_argument("--motion-all", action="store_true",
                         help="keep local transforms for all eligible single-depth groups")
     scan.add_argument("--hide", action="append", default=[], metavar="PATH")
-    scan.add_argument("--freeze", action="append", default=[], metavar="PATH[=FRAME]",
-                      help="freeze a nested sprite at a 1-based frame (default 1)")
+    scan.add_argument("--freeze", action="append", default=[], metavar="PATH[=FRAME][:free]",
+                      help="freeze a nested sprite at a 1-based frame (default 1); "
+                           ":free keeps descendant clocks running at the node's real age")
     scan.add_argument("--out", type=Path, required=True)
     scan.set_defaults(run=inspect)
     make = commands.add_parser("build", help="compile plan into a new job directory")
