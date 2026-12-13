@@ -42,11 +42,31 @@ class HeroIntegrationTest(unittest.TestCase):
     def test_nomination_list(self):
         assets = Assets(defer=True, skeletal_hero=self.reg)
         self.assertIsNotNone(assets.hero_entry("wukong/wait"))
-        # jump2/hurt 已导出但未提名；walk 根本不在导出里。
-        self.assertIsNone(assets.hero_entry("wukong/jump2"))
+        # P3A：jump2 已提名；hurt 归 P3B、walk 根本不在导出里。
+        self.assertIsNotNone(assets.hero_entry("wukong/jump2"))
         self.assertIsNone(assets.hero_entry("wukong/hurt"))
         self.assertIsNone(assets.hero_entry("wukong/walk"))
         self.assertIsNone(Assets(defer=True).hero_entry("wukong/wait"))
+
+    def test_blit_pos_jump2(self):
+        entry = self.reg.get("wukong/jump2")
+        for facing in (1, -1):
+            for scale in (1.0, 1.7):
+                surf, _anchor = entry.compose(5, 1, 8, facing)
+                fx, fy = entry.game_feet
+                cx = fx + entry.ox0 if facing > 0 else surf.get_width() - fx - entry.ox0
+                cy = fy + entry.oy0
+                bx, by = entry.blit_pos(100.0, 200.0, facing, scale)
+                self.assertAlmostEqual(bx + scale * cx, 100.0, places=6)
+                self.assertAlmostEqual(by + scale * cy, 200.0, places=6)
+
+    def test_jump2_compose_frames(self):
+        entry = self.reg.get("wukong/jump2")
+        for frame in range(1, 11):
+            for facing in (1, -1):
+                surf, _ = entry.compose(frame, 6, 8, facing)
+                rect = pygame.mask.from_surface(surf).get_bounding_rects()
+                self.assertTrue(rect and rect[0].width > 4, (frame, facing))
 
     def test_draw_and_flash(self):
         # draw 是合成语义（不清目标面）：确定性用两张新面比较。

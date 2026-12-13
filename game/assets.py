@@ -148,23 +148,28 @@ class Animation:
 
 
 class Assets:
-    # P2 提名清单：只启用 wait（jump2/hurt 归 P3A/P3B，walk 等恒走旧路径）。
-    HERO_ACTIONS = ("wukong/wait",)
+    # 提名清单：P2 启用 wait；P3A 追加 jump2（绑定/姿态门已验收）。
+    # hurt 归 P3B，walk 等恒走旧路径。
+    HERO_ACTIONS = ("wukong/wait", "wukong/jump2")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
 
         三入口（战斗/背包/片头）共用此判定：准备失败时 app 已把
-        skeletal_hero 置 None，三处一起回退。
+        skeletal_hero 置 None，三处一起回退；按动作优雅撤回（P3A.4）
+        的动作记入 hero_withdrawn，同样回退旧路径。
         """
         reg = self.skeletal_hero
-        if reg is None or hero_action not in self.HERO_ACTIONS:
+        if (reg is None or hero_action not in self.HERO_ACTIONS
+                or hero_action in self.hero_withdrawn):
             return None
         return reg.get(hero_action)
 
     def __init__(self, root: Path = ASSETS_DIR, audio: bool = True, defer: bool = False,
                  skeletal_pilot=None, skeletal_monster=None, skeletal_hero=None):
         self.root = root
+        # 按动作优雅撤回（app 守卫写入）：这些提名动作走旧路径。
+        self.hero_withdrawn: set = set()
         self.skeletal_pilot = skeletal_pilot
         self.skeletal_monster = skeletal_monster
         # P2.1 英雄骨骼注册表（--skeletal-hero）；None = 英雄不可用，

@@ -67,27 +67,40 @@ class GameApp:
             self.skeletal_errors = []
         hero_rig = None
         self.hero_errors = []
+        self.hero_withdrawn = []
         if skeletal_hero_path is not None:
-            from .skeletal_hero import SkeletalHeroRegistry
+            from .skeletal_hero import PilotConflict, SkeletalHeroRegistry
 
             # 旧 jump2 pilot 占用的 clip 由注册表 pilot_clips 明确拒绝争用。
-            # 注意与 monster 的口径差异（有意）：hero 构造期 errors（非提名
-            # 动作损坏）保持静默——单动作共存契约允许未提名的动作不可用；
-            # 只有提名清单内的失败才经 hero_errors 上报并整体停用。
+            # 口径（P3A.4 用户确认）：构造期未发布（导出损坏）或 pilot 争用
+            # 的提名动作按动作优雅撤回——该动作走旧路径，其余提名动作继续
+            # 走英雄；已发布条目的 prepare/48 组合失败才整体停用。
             hero_rig = SkeletalHeroRegistry(
                 skeletal_hero_path,
                 pilot_clips=({pilot.clip_name} if pilot is not None else set()))
             for action in Assets.HERO_ACTIONS:
+                if hero_rig.get(action) is None:
+                    self.hero_withdrawn.append(
+                        {"entry": action, "error": "not published at construction"})
+                    continue
                 try:
                     hero_rig.prepare(action)
+                except PilotConflict as exc:
+                    self.hero_withdrawn.append({"entry": action, "error": str(exc)})
+                    continue
                 except Exception as exc:  # 与怪物注册表同口径：记条目不拖垮启动
                     self.hero_errors.append({"entry": action, "error": str(exc)})
             # P2.9 启用守卫：对每个提名动作做 48 种外观组合（cloth 1-6 ×
             # weapon 1-8）合成，任一缺件即整体不启用（三入口一起回退旧路径）。
             # 遍历提名清单而非只查首个：P3A 扩清单时守卫面自动跟随。
+            # 已撤回的动作（未发布/pilot 争用）不进守卫：它们不走英雄路径，
+            # 其合成失败不应连坐整体停用（P3A.4 按动作撤回语义）。
+            withdrawn = {e["entry"] for e in self.hero_withdrawn}
             for name in Assets.HERO_ACTIONS:
                 if self.hero_errors:
                     break
+                if name in withdrawn:
+                    continue
                 entry = hero_rig.get(name)
                 if entry is None:  # prepare 已失败的条目，错误已记录
                     continue
@@ -102,6 +115,9 @@ class GameApp:
                             break
                     if self.hero_errors:
                         break
+            for item in self.hero_withdrawn:
+                print(f"[skeletal-hero] action withdrawn: "
+                      f"{item['entry']}: {item['error']}", file=sys.stderr)
             if self.hero_errors:
                 for item in self.hero_errors:
                     print(f"[skeletal-hero] entry failed: "
@@ -126,6 +142,7 @@ class GameApp:
                 self._draw_boot_loading()
             self.assets = Assets(audio=audio, skeletal_pilot=pilot,
                                  skeletal_monster=monster_rig, skeletal_hero=hero_rig)
+        self.assets.hero_withdrawn = {e["entry"] for e in self.hero_withdrawn}
         self.settings = load_settings()
         self.assets.muted = bool(self.settings.get("muted", False))
         self.assets.music_volume = float(self.settings.get("music", 0.35))
