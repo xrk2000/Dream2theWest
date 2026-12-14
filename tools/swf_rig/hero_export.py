@@ -263,17 +263,16 @@ def render_art(movie, out, art_nodes):
         mr, mg, mb, ma = MAGENTA
         magenta = (arr[:, :, 0] == mr) & (arr[:, :, 1] == mg) & (arr[:, :, 2] == mb) & (arr[:, :, 3] == ma)
         content = (arr[:, :, 3] > 0) & ~magenta
-        # 自证：标记中心必须落在画布 (PIVOT_BASE + MARK_OFFSET, 同) 处且为
-        # 纯品红。枢轴换算 pivot = PIVOT_BASE - x0/y0 完全依赖这一前提；
-        # ffdec 画布行为变化或内容越到标记之外时在此响亮失败，而非静默错位。
-        center = PIVOT_BASE + MARK_OFFSET
-        check(bool(magenta[center, center]),
-              f"{art_key}: registration marker missing at canvas ({center},{center})")
+        # FFDec may pad the track. Measure the marker instead of assuming zero padding.
+        my, mx = np.nonzero(magenta)
+        check(len(mx) == 64 and int(mx.max()-mx.min()) == 7 and int(my.max()-my.min()) == 7,
+              f"{art_key}: missing or ambiguous registration marker")
+        origin = (int(mx.min())+4-MARK_OFFSET, int(my.min())+4-MARK_OFFSET)
         if content.any():
             ys, xs = np.nonzero(content)
             x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
             surface = image.subsurface((x0, y0, x1 - x0 + 1, y1 - y0 + 1)).copy()
-            pivot = (PIVOT_BASE - x0, PIVOT_BASE - y0)
+            pivot = (origin[0] - x0, origin[1] - y0)
         else:
             # 空帧（如 cloth1 帧 1、174 内部 8-30）：不落盘，运行时跳过。
             result[art_key] = dict(png=None, size=[0, 0], pivot=[PIVOT_BASE, PIVOT_BASE],

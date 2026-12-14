@@ -74,11 +74,14 @@ def run(args: argparse.Namespace) -> None:
             if args.skeletal_monster is not None:
                 raise SystemExit("发布包已内置怪物骨骼 rig，--skeletal-monster 仅用于开发运行")
             args.skeletal_monster = release
-        hero_release = Path(sys._MEIPASS) / "skeletal" / "hero" / "hero_actions.json"
+        from game.assets import Assets
+        from game.hero_release import validate
         if args.skeletal_hero is not None:
             raise SystemExit("发布包已内置英雄骨骼表，--skeletal-hero 仅用于开发运行")
-        if hero_release.is_file():
-            args.skeletal_hero = hero_release
+        try:
+            args.skeletal_hero = validate(Path(sys._MEIPASS), Assets.HERO_ACTIONS)
+        except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
+            raise SystemExit(f"[skeletal-hero] 发布资源校验失败，无法进场：{exc}") from exc
 
     show_loading = None
     if args.no_loading:

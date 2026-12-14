@@ -301,6 +301,14 @@ class SkeletalHeroRegistry:
     def __init__(self, export_path, pilot_clips=()):
         path = Path(export_path)
         export = json.loads(path.read_bytes())
+        # P1A archived atlas only: FFDec padded its 8x8 marker by 2 px on both
+        # axes. Apply in local space before computing bounds or rotating parts.
+        table = export["attachments"]
+        if hashlib.sha256(json.dumps(table, sort_keys=True).encode()).hexdigest() == (
+                "50e1f735b936b8b335cbaca5ef90cfce49c8a13c33cc83a33dc1b2731f09ea56"):
+            for art in table.values():
+                if art.get("png"):
+                    art["pivot"] = [v + 2 for v in art["pivot"]]
         self.export = export
         self.base_dir = path.parent
         self.version = export.get("version", hashlib.sha256(

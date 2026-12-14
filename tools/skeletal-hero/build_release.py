@@ -123,6 +123,11 @@ def compute_trim(actions):
 
 def cmd_check(args):
     actions = tuple(a for a in nominated_actions())
+    if args.variant == "slim-nojump2":
+        actions = tuple(a for a in actions if a != "wukong/jump2")
+    if args.approval:
+        from approval import require
+        require(args.approval, actions, HERO_EXPORT_SRC)
     trim, report = compute_trim(actions)
     report["nominated"] = list(actions)
     report["trim_count"] = len(trim)
@@ -151,6 +156,12 @@ def cmd_build(args):
     actions = nominated_actions()
     if variant == "slim-nojump2":
         actions = tuple(a for a in actions if a != "wukong/jump2")
+    approval_hash = None
+    if variant == "full":
+        actions = ()
+    else:
+        from approval import require
+        approval_hash = require(args.approval, actions, HERO_EXPORT_SRC)
     version = datetime.now().strftime("%Y%m%d-%H%M%S")
     work = ROOT / "build" / f"hero-{variant}-{version}"
     dist = ROOT / "dist" / work.name
@@ -183,8 +194,7 @@ def cmd_build(args):
         shutil.copytree(HERO_EXPORT_SRC.parent / "attachments",
                         payload / "hero" / "attachments")
         export = json.loads(HERO_EXPORT_SRC.read_text(encoding="utf8"))
-        if variant == "slim-nojump2":
-            export["actions"].pop("wukong/jump2")
+        export["actions"] = {name: export["actions"][name] for name in actions}
         (payload / "hero" / "hero_actions.json").write_text(
             json.dumps(export, ensure_ascii=False), encoding="utf8")
         trim, report = compute_trim(actions)
@@ -211,7 +221,7 @@ def cmd_build(args):
     else:
         shutil.copytree(ROOT / "assets", assets)
 
-    meta = {"variant": variant, "version": version,
+    meta = {"variant": variant, "version": version, "approval_sha256": approval_hash,
             "actions": list(actions), "trim": trim,
             "hero_export_sha256": (digest(payload / "hero" / "hero_actions.json")
                                    if variant != "full" else None),
@@ -234,6 +244,12 @@ def cmd_build(args):
             cmd.extend(["--add-data", f"{src};{dest}"])
     subprocess.run(cmd + ["main.py"], cwd=ROOT, check=True)
     app = dist / NAME
+    if variant != "full":
+        if require(args.approval, actions, HERO_EXPORT_SRC) != approval_hash:
+            raise ValueError("Approval changed during build")
+        sys.path.insert(0, str(ROOT))
+        from game.hero_release import validate
+        validate(app, actions)
     src_set = files(ROOT / "assets") if variant == "full" else \
         files(ROOT / "assets") - trim_rel
     if variant == "full":
@@ -267,6 +283,7 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("check", "build"))
     p.add_argument("--variant", default="slim")
+    p.add_argument("--approval", type=Path, help="Required fidelity audit for slim builds")
     p.add_argument("--out", type=Path,
                    default=STASH / "jobs" / "hero-runtime-p4-20261213-04" / "build")
     args = p.parse_args()

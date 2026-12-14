@@ -165,21 +165,25 @@ class Compiler:
             blends.append(next(iter(rest), 0))
             self.track(poses)
         self.group_blends = blends
+        swf, tracks = self.finish(plan["canvas"], plan["fps"])
+        return swf, tracks, motions
 
+    def finish(self, canvas, fps):
+        """Serialize tracks, including independent unsplit reference tracks."""
         tracks = {}
         for sequence, payload in self.tracks:
             sid = next(self.ids)
             self.definitions.append(tag(39, ui(sid) + payload))
             tracks[sid] = sequence
-        header = packed(signed([0, plan["canvas"][0]*20, 0, plan["canvas"][1]*20]))
+        header = packed(signed([0, canvas[0]*20, 0, canvas[1]*20]))
         # A new dictionary with no source scripts, external imports or live timeline.
-        data = [header, ui(round(plan["fps"]*256)), ui(1), tag(69, bytes(4))]
+        data = [header, ui(round(fps*256)), ui(1), tag(69, bytes(4))]
         data.extend(tag(code, payload) for code, payload in self.movie.dictionary)
         data.extend(self.definitions)
         data.extend([tag(1), tag(0)])
         body = b"".join(data)
         swf = b"CWS" + bytes([max(self.movie.version, 10)]) + struct.pack("<I", len(body)+8)
-        return swf + zlib.compress(body), tracks, motions
+        return swf + zlib.compress(body), tracks
 
 
 def export(out, tracks):

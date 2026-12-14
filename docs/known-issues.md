@@ -4,7 +4,7 @@
 简单可修项已直接修复并随本文件同批提交；本文件只收录需要设计决策、较大测试投入
 或明确触发条件才值得动手的条目。
 
-最近更新：2026-12-14（P4 发布包批次 review 之后）
+最近更新：2026-12-14（P4.5 审批门/参照审计批次 review 之后）
 
 ## tools/swf_rig/
 
@@ -135,3 +135,23 @@
   独占性校验已保证"只裁真正独占的文件"。
 - **解决条件**：P4 三动作裁剪面稳定后（首个试装包验收），把 trim 数量
   写进 release.json 的验收基线并在 check 模式比对。
+
+### 12. P4.5 审批/构建工具的低危项（保持 audit3 零漂移，一并挂账）
+- **现状**：P4.5 review 确认可推送，以下低危项经权衡**刻意不修**——
+  `approval.py`/`audit.py`/`build_release.py` 均在 audit3 的 inputs 哈希
+  钉内（已核验零漂移），任何改动都会打破该状态，需重跑 14976
+  checkpoint 审计才能恢复：
+  1. `approval.py:97` rows.json 未按本次 actions 过滤比对——过严方向
+     （fail-closed），当前 90 行 over32 全在 hurt 上无跨动作污染；
+  2. `approval.py:75` schema 不符时报错文案误为 "not approved"；
+  3. `build_release.py` check `--approval` 缺失时裸 OSError（build 有
+     友好文案）；`--variant full` 无特判（trim 报告对 full 有误导）；
+     构建/验收失败路径的孤儿时间戳目录无清理提示；
+  4. P1A 导出路径常量在 approval.py/build_release.py 双处定义；
+  5. `test_hero_release_gate` 顶层 import 有 sys.modules/path 副作用；
+  6. `main.py` P4.4 守卫 required 集合由打包内 manifest 推导——P5 若
+     扩 `renderer=skeletal` 动作须同步提名清单（有意耦合）。
+- **不修原因**：见上；全部是 fail-closed 方向的不便或提示级问题，无
+  安全缺口。
+- **解决条件**：下一次触发 audit 重跑（新动作提名/母带更新）时，随
+  同一次工具迭代批量收口，避免单独打破漂移状态两次。
