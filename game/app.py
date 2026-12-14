@@ -1,8 +1,11 @@
 """应用主循环与场景切换。"""
 from __future__ import annotations
 
+import json
 import os
 import sys
+import time
+from pathlib import Path
 
 import pygame
 
@@ -35,11 +38,17 @@ class GameApp:
                  start_level: int | None = None, level_id: str = "1-1",
                  fullscreen: bool = False, show_loading: bool | None = None,
                  loading_stats: bool = False, skeletal_pilot_path=None,
-                 skeletal_monster_path=None, skeletal_hero_path=None):
+                 skeletal_monster_path=None, skeletal_hero_path=None,
+                 perf_sample=None):
         self.headless = headless
         self.start_level = start_level
         self.level_id = level_id
         self.warp = warp
+        self.perf_sample = perf_sample
+        self._perf = None
+        if perf_sample is not None:
+            self._perf = {"start": time.perf_counter(), "dts": [],
+                          "peak_ws": 0, "frames": 0, "cache": 0}
         pygame.init()
         flags = 0 if headless else pygame.SCALED
         if fullscreen:
@@ -123,6 +132,20 @@ class GameApp:
                     print(f"[skeletal-hero] entry failed: "
                           f"{item['entry']}: {item['error']}", file=sys.stderr)
                 hero_rig = None
+            # P4.4 发布包进场前缺件失败：内置英雄骨骼表时，注册表加载失败、
+            # 条目解析失败或导出内动作未发布必须在进入玩法前明确停止，禁止
+            # 空帧进入战斗。开发环境保持上面的优雅回退语义不变；
+            # 「提名但导出未含」（单动作撤回重建包）属有意回退，不在此列。
+            if getattr(sys, "frozen", False) and skeletal_hero_path is not None:
+                if hero_rig is None:
+                    raise SystemExit(
+                        "[skeletal-hero] 发布包英雄骨骼表不可用"
+                        "（加载失败或已发布条目校验失败），拒绝进入玩法")
+                missing = [name for name in hero_rig.export.get("actions", {})
+                           if hero_rig.get(name) is None]
+                if missing:
+                    raise SystemExit(
+                        f"[skeletal-hero] 发布包英雄动作缺件 {missing}，拒绝进入玩法")
         if show_loading is None:
             # 无窗口的工具与测试不需要启动加载画面；真正显示窗口时才需要，
             # 加载进度条也只在窗口模式下出现。
@@ -780,25 +803,94 @@ class GameApp:
         self.current_stage.draw(self.screen)
 
     # ------------------------------------------------------------------ 主循环
+    def _perf_working_set(self):
+        """当前进程工作集字节数（Windows psapi；其他平台返回 0）。"""
+        if sys.platform != "win32":
+            return 0
+        import ctypes
+        from ctypes import wintypes
+
+        class PMC_EX(ctypes.Structure):
+            _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD),
+                        ("PeakWorkingSetSize", ctypes.c_size_t),
+                        ("WorkingSetSize", ctypes.c_size_t),
+                        ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                        ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                        ("PagefileUsage", ctypes.c_size_t),
+                        ("PeakPagefileUsage", ctypes.c_size_t)]
+
+        pmc = PMC_EX()
+        pmc.cb = ctypes.sizeof(PMC_EX)
+        psapi = ctypes.windll.psapi
+        if not psapi.GetProcessMemoryInfo(
+                wintypes.HANDLE(-1), ctypes.byref(pmc), pmc.cb):
+            return 0
+        # 进程级峰值（自启动起单调不减）比采样 max 更接近真实峰值。
+        return int(pmc.PeakWorkingSetSize)
+
+    def _perf_flush(self):
+        p = self._perf
+        if p is None or self.perf_sample is None:
+            return
+        rig = getattr(self.assets, "skeletal_hero", None) if \
+            hasattr(self, "assets") else None
+        cache = sum(len(e.cache) for e in rig.entries.values()) if rig else 0
+        p["cache"] = cache
+        dts = sorted(p["dts"])
+        n = len(dts)
+        out = {"start": p["start"], "frames": p["frames"],
+               "dt_median": dts[n // 2] if n else 0.0,
+               "dt_p95": dts[int(n * 0.95) - 1] if n else 0.0,
+               "dt_max": dts[-1] if n else 0.0,
+               "peak_working_set": p["peak_ws"], "hero_cache": cache}
+        # 输出目录由调用方任意指定，写前确保存在（--perf-sample 指向
+        # 不存在的目录时曾在此逐帧崩溃）。
+        self.perf_sample.parent.mkdir(parents=True, exist_ok=True)
+        tmp = Path(str(self.perf_sample) + ".tmp")
+        tmp.write_text(json.dumps(out), encoding="utf8")
+        os.replace(tmp, self.perf_sample)
+
+    def _perf_tick(self, dt):
+        p = self._perf
+        if p is None:
+            return
+        p["dts"].append(dt)
+        p["frames"] += 1
+        if p["frames"] % 12 == 0:
+            ws = self._perf_working_set()
+            if ws > p["peak_ws"]:
+                p["peak_ws"] = ws
+        if p["frames"] % 30 == 0 or p["frames"] == 1:
+            self._perf_flush()
+
     def run(self) -> None:
         accumulator = 0.0
         step = 1.0 / FPS
         pending_events = []
-        while True:
-            frame_dt = min(self.clock.tick(FPS) / 1000.0, 0.10)
-            accumulator += frame_dt
-            pending_events.extend(pygame.event.get())
-            keys = pygame.key.get_pressed()
-            steps = 0
-            while accumulator >= step and steps < 5:
-                self.update(step, keys, pending_events)
-                pending_events = []
-                accumulator -= step
-                steps += 1
-            if steps == 5:
-                accumulator = 0.0
-            self.draw()
-            pygame.display.flip()
+        try:
+            while True:
+                frame_dt = min(self.clock.tick(FPS) / 1000.0, 0.10)
+                accumulator += frame_dt
+                pending_events.extend(pygame.event.get())
+                keys = pygame.key.get_pressed()
+                steps = 0
+                work_t0 = time.perf_counter()
+                while accumulator >= step and steps < 5:
+                    self.update(step, keys, pending_events)
+                    pending_events = []
+                    accumulator -= step
+                    steps += 1
+                if steps == 5:
+                    accumulator = 0.0
+                self.draw()
+                pygame.display.flip()
+                self._perf_tick(time.perf_counter() - work_t0)
+        finally:
+            # QUIT 经 sys.exit 穿透本循环；增量 flush 每 30 帧落盘，
+            # 这里补收尾，窗口模式尾部样本不丢。
+            self._perf_flush()
 
     def run_headless(self, seconds: float, screenshot: str | None = None,
                      battle: bool = False, demo: bool = False) -> None:
@@ -824,9 +916,12 @@ class GameApp:
                     state[pygame.K_w] = True
                     if abs(t - 4.0) < 1 / FPS:
                         events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
+            work_t0 = time.perf_counter()
             self.update(1 / FPS, state, events)
             self.draw()
             pygame.display.flip()
+            self._perf_tick(time.perf_counter() - work_t0)
         if screenshot:
             os.makedirs(os.path.dirname(os.path.abspath(screenshot)), exist_ok=True)
             pygame.image.save(self.screen, screenshot)
+        self._perf_flush()

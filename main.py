@@ -37,6 +37,8 @@ def parse_args() -> argparse.Namespace:
                    help="load the hero skeletal export (P2: wait/jump2/hurt registry; dev-only)")
     p.add_argument("--hero-baseline", type=Path,
                    help="record P0.6 fixed-input behavior scenarios to this JSON (headless, isolated saves)")
+    p.add_argument("--perf-sample", type=Path,
+                   help="write incremental perf JSON (frame dts, peak working set, hero cache) to this path")
     return p.parse_args()
 
 
@@ -62,14 +64,21 @@ def run(args: argparse.Namespace) -> None:
     from game.app import GameApp
 
     if getattr(sys, "frozen", False):
+        # 发布包动作由内置英雄骨骼表接管：三个开发期骨骼开关（pilot 试点 /
+        # monster 清单 / hero 显式指定）一律拒绝，避免与内置表争用或绕过
+        # P4.4 进场守卫（如 slim 包 jump2 帧已裁空，pilot 撤回回退会崩）。
+        if args.skeletal_pilot is not None:
+            raise SystemExit("发布包动作由内置英雄骨骼表接管，--skeletal-pilot 仅用于开发运行")
         release = Path(sys._MEIPASS) / "skeletal" / "monster.json"
         if release.is_file():
             if args.skeletal_monster is not None:
                 raise SystemExit("发布包已内置怪物骨骼 rig，--skeletal-monster 仅用于开发运行")
             args.skeletal_monster = release
+        hero_release = Path(sys._MEIPASS) / "skeletal" / "hero" / "hero_actions.json"
         if args.skeletal_hero is not None:
-            # 英雄骨骼表是开发期证据链的一部分，发布包不内置（P2.9 启用守卫）。
-            raise SystemExit("发布包不内置英雄骨骼表，--skeletal-hero 仅用于开发运行")
+            raise SystemExit("发布包已内置英雄骨骼表，--skeletal-hero 仅用于开发运行")
+        if hero_release.is_file():
+            args.skeletal_hero = hero_release
 
     show_loading = None
     if args.no_loading:
@@ -81,7 +90,8 @@ def run(args: argparse.Namespace) -> None:
                   fullscreen=args.fullscreen, show_loading=show_loading,
                   loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot,
                   skeletal_monster_path=args.skeletal_monster,
-                  skeletal_hero_path=args.skeletal_hero)
+                  skeletal_hero_path=args.skeletal_hero,
+                  perf_sample=args.perf_sample)
     if args.check_equipment:
         from game.release_check import check_equipment
 
