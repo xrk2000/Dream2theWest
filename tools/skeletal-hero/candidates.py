@@ -68,8 +68,9 @@ def main(argv=None):
             print("REJECT:", p)
         return 1
 
-    # 审批口径复验（含 visual-review 绑定与输入指纹）。candidate 尚不存在，
-    # 用 require 的组件手工复验（fingerprints 的提名面在合并后由集成会话保证）。
+    # 复验 visual-review 绑定与 rows 完整性（read/sha 手工对账）；输入指纹
+    # 与提名的完整 require 复核延后到 build_release --approval 期执行
+    # （candidate 自身尚未包含指纹面，见 approval.fingerprints docstring）。
     audit_json = args.audit / "audit.json"
     doc = read(audit_json)
     reviewed = set()

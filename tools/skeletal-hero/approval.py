@@ -96,9 +96,15 @@ def validate_rows(rows, actions, reviewed=()):
 def require(report, actions, export=EXPORT, candidate=CANDIDATE):
     if not report:
         raise ValueError("Slim build requires --approval <audit.json>")
+    # 接受目录（audit 输出目录，报告 §6 复跑命令的文档写法）或 audit.json
+    # 文件路径；目录缺 audit.json 时给出明确报错而非裸 PermissionError。
+    if report.is_dir():
+        report = report / "audit.json"
+        if not report.is_file():
+            raise ValueError(f"no audit.json in approval dir {report.parent}")
     doc = read(report)
     if doc["schema"] != 1:
-        raise ValueError("Requested actions not approved")
+        raise ValueError(f"Unsupported approval schema {doc['schema']!r} (expected 1)")
     reviewed = set()
     accepted = set(doc["accepted"])
     review_path = report.with_name("visual-review.json")

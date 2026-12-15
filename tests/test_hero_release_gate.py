@@ -9,8 +9,12 @@ from game.hero_release import validate, sha
 
 TOOLS = Path(__file__).resolve().parents[1]/"tools/skeletal-hero"
 with patch.object(sys, "path", [str(TOOLS), *sys.path]):
-    import approval
-    import audit
+    import approval as _approval
+    import audit as _audit
+approval, audit = _approval, _audit
+# 摘除顶层名，避免向全局命名空间泄漏 tools 模块（对象经上方别名保持可用）。
+del sys.modules["approval"]
+del sys.modules["audit"]
 
 
 class HeroGateTest(unittest.TestCase):

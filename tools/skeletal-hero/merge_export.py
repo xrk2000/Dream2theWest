@@ -23,7 +23,6 @@ sys.path.insert(0, str(ROOT.parent / "spine-animation-stash/perf-deps-mirror"))
 
 LEGACY_TABLE_SHA = ("50e1f735b936b8b335cbaca5ef90cfce49c8a13c33cc83a33dc1b2"
                     "731f09ea56")
-NORMALIZED_TABLE_SHA = None  # computed at runtime, recorded into output
 
 
 def sha(p):
@@ -89,9 +88,9 @@ def main(argv=None):
             merged[k] = v
             continue
         if content(merged[k]) != content(v):
-            clashes.append(k)
+            clashes.append((k, v))
     if clashes:
-        for k in clashes:
+        for k, v in clashes:
             print("CLASH", k)
             print("  base:", json.dumps(content(merged[k]), ensure_ascii=False))
             print("  add :", json.dumps(content(v), ensure_ascii=False))
@@ -107,7 +106,8 @@ def main(argv=None):
                              "base_sha256": sha(base_json),
                              "add": str(add_json.resolve()),
                              "add_sha256": sha(add_json),
-                             "pivots_normalized": normalized}
+                             "pivots_normalized": normalized,
+                             "normalized_table_sha256": table_sha(merged)}
     swf_rig = ROOT / "tools/swf_rig"
     export["tooling"] = {name: sha(swf_rig / name) for name in
                          ("movie.py", "scene.py", "render.py", "hero_export.py")}
@@ -130,14 +130,16 @@ def main(argv=None):
             src = ((args.base if k in base["attachments"] else args.add)
                    / "attachments" / v["png"])
             shutil.copy2(src, att_dir / v["png"])
-    (out / "hero_actions.json").write_text(
-        json.dumps(export, ensure_ascii=False), encoding="utf8")
+    # 先校验后落盘 hero_actions.json：校验失败时输出目录只含附件副本，
+    # 不产生"半成品导出"（重跑被拒绝已存在目录前需手工清理的残留更少）。
     from tools.swf_rig.hero_export import validate
     problems = validate(export, out)
     if problems:
         for p in problems:
             print("PROBLEM:", p)
         raise SystemExit("merged export failed validation")
+    (out / "hero_actions.json").write_text(
+        json.dumps(export, ensure_ascii=False), encoding="utf8")
     print(f"merged: {len(export['actions'])} actions, "
           f"{len(merged)} attachments, pivots_normalized={normalized}")
     print("table sha (normalized):", table_sha(merged)[:16])

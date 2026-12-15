@@ -144,6 +144,10 @@ def resolve_actions(args):
 
 
 def cmd_check(args):
+    if args.variant == "full":
+        # full 是不裁剪的对照包：没有可检查的裁剪面，产出报告只会误导。
+        print("CHECK: full variant trims nothing; nothing to report")
+        return 0
     actions = resolve_actions(args)
     export_dir = args.export or HERO_EXPORT_DEFAULT
     export_json = export_dir / "hero_actions.json"
@@ -151,7 +155,10 @@ def cmd_check(args):
         if args.candidate is None:
             raise SystemExit("--approval requires --candidate")
         from approval import require
-        require(args.approval, actions, export_json, args.candidate)
+        try:
+            require(args.approval, actions, export_json, args.candidate)
+        except OSError as exc:
+            raise SystemExit(f"approval/export file unavailable: {exc}")
     trim, report = compute_trim(actions, export_json)
     report["nominated"] = list(actions)
     report["trim_count"] = len(trim)
@@ -197,6 +204,18 @@ def cmd_build(args):
     dist = ROOT / "dist" / work.name
     work.mkdir(parents=True)
     dist.mkdir(parents=True)
+    try:
+        return _build(args, variant, actions, withdrawn, approval_hash,
+                      version, work, dist, export_dir)
+    except Exception:
+        print(f"BUILD FAILED: partial artifacts remain in {work} and {dist}; "
+              "inspect then delete them manually", file=sys.stderr)
+        raise
+
+
+def _build(args, variant, actions, withdrawn, approval_hash,
+           version, work, dist, export_dir):
+    from approval import require  # 构建后复核审批未漂移（与 cmd_build 前置校验同源）
 
     # 怪物 payload（与试点包同源）
     dll = STASH / "skeletal_pixels_v2.dll"

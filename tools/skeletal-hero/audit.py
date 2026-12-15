@@ -170,10 +170,15 @@ def run(ref,out,actions=None,export=None,candidate=None,config=DEFAULT_CONFIG):
         export = export/"hero_actions.json"
     if not actions:
         actions = sorted(load_actions(config)[0])
-    _, cfg = load_actions(config, actions)
-    all_actions = load_actions(config, actions)[0]
+    all_actions, cfg = load_actions(config, actions)
     cloth, weapon = rule_appearances(actions[0].split("/")[0])
-    cloth, weapon = rule_appearances(actions[0].split("/")[0])
+    # 默认口径守卫：--actions 缺省时全集可能超出默认导出（如 P1A 存档
+    # 不含后续新增动作）——明确报错提示传 --export/--actions，而非裸 KeyError。
+    export_actions = set(read(export).get("actions", {}))
+    missing = [a for a in actions if a not in export_actions]
+    if missing:
+        raise SystemExit(f"actions {missing} not in export {export}; "
+                         "pass --export (merged export) or --actions (subset)")
     want_cloth = set(range(1, cfg["appearances"]["cloth"][1]+1))
     want_weapon = set(range(1, cfg["appearances"]["weapon"][1]+1))
     if (cloth != want_cloth or weapon != want_weapon):

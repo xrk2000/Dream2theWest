@@ -136,22 +136,24 @@
 - **解决条件**：P4 三动作裁剪面稳定后（首个试装包验收），把 trim 数量
   写进 release.json 的验收基线并在 check 模式比对。
 
-### 12. P4.5 审批/构建工具的低危项（收口延后，P5 批次未兑现原约定）
-- **现状**：原约定"下次审计重跑时批量收口"的六项**未收口**：①rows.json
-  未按 actions 过滤（过严方向）；②schema 不符报错文案误为 "not
-  approved"；③check `--approval` 缺失裸 OSError + `--variant full` 无
-  特判；④构建/验收失败路径孤儿时间戳目录无提示；⑤P1A 导出路径常量
-  双处定义；⑥gate 测试顶层 import 副作用。P5 批次确实重跑了审计
-  （merged3，16,512 键）但只覆盖新动作，未顺带收口。
-- **新增两处**（同批评审发现，同属工具指纹钉内）：
-  ⑦`audit.py` 存档命令口径——默认 `--actions` 含 walk 而默认 `--export`
-  指向无 walk 的 P1A 归档时裸 KeyError（P4.5 时代的可用命令失效）；
-  ⑧`merge_export.py` clash 诊断打印的是循环残留变量而非当前冲突键的
-  add 侧内容（失败方向正确，诊断误导）。
-- **不修原因**：`tools/skeletal-hero/*.py`、`game/*.py`、`main.py`、
-  data 均在 merged3 审计的 inputs 指纹钉内（P5 review 已实测零漂移）；
-  任何工具改动都会作废审批链，需重跑审计 + 重建 slim 才能恢复。挂账
-  使钉保持有效；下次 slim 构建/撤回重建被 require 拦下时会自然触发
-  重审计，届时一并收口。
-- **解决条件**：下次触发审计重跑（新动作提名/母带更新/slim 重建）时
-  先收口本条全部八项，再跑审计——不允许再次"重跑但不收口"。
+### 12. P4.5 审批/构建工具的低危项 —— ✅ 已收口（2026-12-15 专项批次）
+- **收口内容**：①rows.json 按本次 actions 过滤（此前已入）；②schema 不符
+  独立报错文案；③check `--approval` 缺失/不可用时友好 SystemExit +
+  `--variant full` 特判（无裁剪面不产报告）；④构建失败打印孤儿目录提示；
+  ⑤P1A 导出路径常量去重（build_release 引用 approval.EXPORT）；
+  ⑥gate 测试摘除顶层模块名泄漏；⑦audit 默认口径守卫（--actions 超出
+  导出内容时明确 SystemExit）；⑧merge clash 诊断打印当前冲突键的
+  add 侧内容（原打印循环残留变量）。附带：require 接受目录形态
+  （与报告 §6 复跑命令写法一致）；merge 先校验后落盘 + 记录
+  normalized_table_sha256；candidates/merge 文档口径修正；
+  cmd_build 失败路径经实测验证（拆分 `_build` 时曾 NameError，由
+  孤儿提示捕获）。
+- **证据链**：审计重跑 `audit/p52-jump3-closure3`（17,472 键，rows 与
+  p52-jump3 逐字节一致——收口修复零绘制影响）；visual-review 121 键
+  重绑至 closure3；slim 重建 `dist/hero-slim-20261215-222544`
+  （194,343,126 字节，构建前后 require 复核 + hero_release.validate
+  全过）；成品隔离冒烟 PASS（frozen 英雄表激活，hero_cache=352）。
+- **过程记录**：执行中暴露两处收口自身的问题并当场修复——_build 拆分
+  遗漏 require 导入（NameError，孤儿提示正常工作）、require 不接受
+  目录形态；每次工具改动后审计随之重跑（closure/closure2/closure3
+  三代，rows 始终零漂移）。
