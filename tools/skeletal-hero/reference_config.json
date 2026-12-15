@@ -12,7 +12,9 @@
     "walk":  {"frames": 16,  "anchor": [24.9, 69.2],   "feet": [32.55, 72.05]},
     "run":   {"frames": 8,   "anchor": [8.2, 23.8],    "feet": [6.61, 28.0]},
     "jump1": {"frames": 1,   "anchor": [17.0, 67.7],   "feet": [17.5, 71.05]},
-    "jump3": {"frames": 1,   "anchor": [31.0, 79.7],   "feet": [31.62, 82.05]}
+    "jump3": {"frames": 1,   "anchor": [31.0, 79.7],   "feet": [31.62, 82.05]},
+    "hit1": {"frames": 8,   "anchor": [40.0, 71.0],   "feet": [46.5, 74.0]},
+    "hit2": {"frames": 8,   "anchor": [38.8, 69.8],   "feet": [46.5, 74.05]}
    }
   }
  },

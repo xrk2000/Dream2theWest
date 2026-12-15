@@ -115,11 +115,20 @@ def inspect(ref, registry, actions, cfg, all_actions):
         count,_,_,fx,fy = all_actions[name]
         body, = [o for o in outer.frames[outer.labels[name.split("/")[1]]-1] if o.name=="body"]
         entry = registry.get(name)
+        # 母带层序含 0×0 空体部件（如 hit1 body/204）；运行时 sample 按既定契约
+        # 跳过空帧（test_wait_layer_counts 钉住「空帧跳过」）。层序比对前从母带
+        # expected 侧剔除导出中为空（size [0,0] 或 png None）的 body 叶，使两侧
+        # 口径对齐。仅剔除空件；非空叶缺失仍如实报 layers。
+        empty_body = {k.split("/")[1] for k, m in entry.attach.items()
+                      if k.startswith("body/")
+                      and (m.get("size") == [0, 0] or m.get("png") is None)}
         track = Track(ref,r["sid"],r["seq"])
         for f,num in enumerate(r["seq"],1):
             src = pg.image.load(str(track.paths[num]))
             tree = pose(movie,body.symbol,f,f-1,c,w,[])
-            order = list(source_order(tree,c,w))
+            order = [o for o in source_order(tree,c,w)
+                     if not (o.startswith("body/")
+                             and o.split("/")[1] in empty_body)]
             got = [actual(l) for l in entry.sample(f,c,w)[1]]
             for side in (1,-1):
                 image = src if side==1 else pg.transform.flip(src,True,False)

@@ -153,10 +153,13 @@ class Assets:
     # 审计/坐标/合并/撤回门见 jobs/hero-p5-wukong-walk-20261214-01）；
     # P5.2 追加 run/jump1/jump3（移动批顺序合并 run→jump1→jump3，审计/坐标/
     # 合并/撤回门见 jobs/hero-p5-wukong-run-20261215-01、-jump1-20261215-02、
-    # -jump3-20261215-03；jump3 审计在提名后生成以供构建 require）。
+    # -jump3-20261215-03；jump3 审计在提名后生成以供构建 require）；
+    # P5.3 追加 hit1/hit2（连击前两段，顺序合并 hit1→hit2，审计/坐标/合并/
+    # 撤回门见 jobs/hero-p5-wukong-hit1-20261215-04、-hit2-20261215-05；
+    # hit3 衣层剪切契约缓做，见 hit3-20261215-06 任务目录 probe_shear）。
     HERO_ACTIONS = ("wukong/wait", "wukong/jump2", "wukong/hurt",
                     "wukong/walk", "wukong/run", "wukong/jump1",
-                    "wukong/jump3")
+                    "wukong/jump3", "wukong/hit1", "wukong/hit2")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
