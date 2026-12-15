@@ -150,9 +150,13 @@ class Animation:
 class Assets:
     # 提名清单：P2 启用 wait；P3A 追加 jump2（绑定/姿态门已验收）；
     # P3B 追加 hurt（绑定/姿态门已验收）；P5.1 追加 walk（模板验收，
-    # 审计/坐标/合并/撤回门见 jobs/hero-p5-wukong-walk-20261214-01）。
+    # 审计/坐标/合并/撤回门见 jobs/hero-p5-wukong-walk-20261214-01）；
+    # P5.2 追加 run/jump1/jump3（移动批顺序合并 run→jump1→jump3，审计/坐标/
+    # 合并/撤回门见 jobs/hero-p5-wukong-run-20261215-01、-jump1-20261215-02、
+    # -jump3-20261215-03；jump3 审计在提名后生成以供构建 require）。
     HERO_ACTIONS = ("wukong/wait", "wukong/jump2", "wukong/hurt",
-                    "wukong/walk")
+                    "wukong/walk", "wukong/run", "wukong/jump1",
+                    "wukong/jump3")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。

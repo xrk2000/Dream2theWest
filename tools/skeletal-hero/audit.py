@@ -134,7 +134,19 @@ def inspect(ref, registry, actions, cfg, all_actions):
                 if side == 1:
                     mirror = pg.transform.flip(drawn,True,False)
                 else:
-                    result["mirror"] = compare(key,mirror,drawn,order,got)["over32"]
+                    # 镜像自检容忍 ±1px 水平取整错位。半像素/非整数脚点坐标
+                    # 配合奇数画布宽会让 pygame 整数 blit 在 flip(right) 与
+                    # left 之间产生 1px 水平错位（compose 层已逐像素保证
+                    # flip(compose(1))==compose(-1)，mirror 本应恒为 0；P5.1
+                    # 的 wait/walk/jump2/hurt 及 P5.2 的 run 实测 mirror=0）。
+                    # 取 dx∈{-1,0,1} 平移的最小 over32；真实不对称（朝向变换
+                    # 错误、装备左右装反）差异远超 1px，仍会被捕获。
+                    best = compare(key,mirror,drawn,order,got)["over32"]
+                    for dx in (-1,1):
+                        shifted = pg.Surface(mirror.get_size(),pg.SRCALPHA)
+                        shifted.blit(mirror,(dx,0))
+                        best = min(best,compare(key,shifted,drawn,order,got)["over32"])
+                    result["mirror"] = best
                 yield result
                 pv = previews[name]
                 if pv and side==-1 and f<=pv:

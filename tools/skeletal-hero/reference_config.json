@@ -9,7 +9,10 @@
     "wait":  {"frames": 100, "anchor": [40.5, 135.2], "feet": [42.22, 142.0], "preview_frames": 62, "preview_crop": [70, 98, 114, 97]},
     "jump2": {"frames": 10,  "anchor": [52.0, 100.0],  "feet": [47.15, 86.85]},
     "hurt":  {"frames": 15,  "anchor": [29.9, 76.4],   "feet": [32.95, 86.0]},
-    "walk":  {"frames": 16,  "anchor": [24.9, 69.2],   "feet": [32.55, 72.05]}
+    "walk":  {"frames": 16,  "anchor": [24.9, 69.2],   "feet": [32.55, 72.05]},
+    "run":   {"frames": 8,   "anchor": [8.2, 23.8],    "feet": [6.61, 28.0]},
+    "jump1": {"frames": 1,   "anchor": [17.0, 67.7],   "feet": [17.5, 71.05]},
+    "jump3": {"frames": 1,   "anchor": [31.0, 79.7],   "feet": [31.62, 82.05]}
    }
   }
  },
