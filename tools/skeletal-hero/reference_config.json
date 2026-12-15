@@ -1,0 +1,19 @@
+{
+ "schema": 1,
+ "note": "母带侧参考配置（P5.0.2）：英雄/标签/帧数/外观规则/独立核定脚点。脚点=注册点（P0.4 equipment 核定；walk=首个任务核定，见 jobs/hero-p5-wukong-walk-20261214-01/coord_analysis.md）。参考工具只读本文件与母带，不读候选。",
+ "master": " Role_v7 (sha 校验在 reference/audit 内执行)",
+ "heroes": {
+  "wukong": {
+   "outer_class": "export.hero.Role1",
+   "actions": {
+    "wait":  {"frames": 100, "anchor": [40.5, 135.2], "feet": [42.22, 142.0], "preview_frames": 62, "preview_crop": [70, 98, 114, 97]},
+    "jump2": {"frames": 10,  "anchor": [52.0, 100.0],  "feet": [47.15, 86.85]},
+    "hurt":  {"frames": 15,  "anchor": [29.9, 76.4],   "feet": [32.95, 86.0]},
+    "walk":  {"frames": 16,  "anchor": [24.9, 69.2],   "feet": [32.55, 72.05]}
+   }
+  }
+ },
+ "appearances": {"cloth": [1, 6], "weapon": [1, 8]},
+ "fps": 24,
+ "canvas": [256, 256]
+}

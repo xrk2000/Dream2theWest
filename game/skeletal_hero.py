@@ -301,14 +301,29 @@ class SkeletalHeroRegistry:
     def __init__(self, export_path, pilot_clips=()):
         path = Path(export_path)
         export = json.loads(path.read_bytes())
-        # P1A archived atlas only: FFDec padded its 8x8 marker by 2 px on both
-        # axes. Apply in local space before computing bounds or rotating parts.
+        # P5.0.4 枢轴溯源三分支：
+        #   a) 带 origin-measured-v1 戳（hero_export 新口径 / merge_export
+        #      规范化副本）：pivot 即实测值，直接使用；
+        #   b) 无戳且整表哈希命中 P1A 存档表：沿用运行时 FFDec padding
+        #      补偿（pivot+2）——仅精确匹配该存档，防误补偿他表；
+        #   c) 其余（混表/漏规范化/未知来源）：发布任何动作——枢轴口径
+        #      无法判定，宁可不发布。开发态全回退旧路径，冻结态由进场
+        #      守卫明确失败。
         table = export["attachments"]
-        if hashlib.sha256(json.dumps(table, sort_keys=True).encode()).hexdigest() == (
+        table_hash = hashlib.sha256(
+            json.dumps(table, sort_keys=True).encode()).hexdigest()
+        stamp = export.get("pivots")
+        self.legacy_table = False
+        if stamp == "origin-measured-v1":
+            pass
+        elif table_hash == (
                 "50e1f735b936b8b335cbaca5ef90cfce49c8a13c33cc83a33dc1b2731f09ea56"):
             for art in table.values():
                 if art.get("png"):
                     art["pivot"] = [v + 2 for v in art["pivot"]]
+        else:
+            export = dict(export, actions={})
+            self.legacy_table = True
         self.export = export
         self.base_dir = path.parent
         self.version = export.get("version", hashlib.sha256(
@@ -316,6 +331,12 @@ class SkeletalHeroRegistry:
         self.pilot = set(pilot_clips)
         self.entries = {}
         self.errors = []
+        if self.legacy_table:
+            self.errors.append({
+                "entry": "<attachments>",
+                "error": "untracked pivot provenance (no origin-measured-v1 "
+                         "stamp, not the pinned P1A archive table); regenerate "
+                         "via tools/skeletal-hero/merge_export.py"})
         for name, data in export["actions"].items():
             try:
                 self.entries[name] = HeroActionEntry(name, data, self.base_dir,

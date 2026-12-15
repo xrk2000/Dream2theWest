@@ -1,23 +1,23 @@
 # -*- coding: utf-8 -*-
-"""英雄骨骼试装包构建器（P4）。平行于 tools/skeletal-pilot/build_release.py，
-不改动怪物试点脚本。
+"""英雄骨骼试装包构建器（P4；P5.0.3/0.6 参数化）。平行于
+tools/skeletal-pilot/build_release.py，不改动怪物试点脚本。
 
 模式：
   check  构建前依赖检查：输出拟移除/保留/原因/引用方（trim_report），
          任一共享引用即拒绝裁剪。不产出包。
-  build  隔离试装包：--variant full|slim|slim-nojump2
+  build  隔离试装包：--variant full|slim
          full = 原版对照包（怪物 payload + 全量 assets，无英雄）；
-         slim = 精简包（英雄 payload + 裁去已启用动作独占旧图）；
-         slim-nojump2 = 撤回 jump2 的重建包（英雄 payload 去 jump2，
-         jump2 旧图保留）。
-         打包后逐文件核对 + ZIP 校验，产出 release 元数据（版本/SHA-256/裁剪清单）。
+         slim = 精简包（英雄 payload + 裁去启用动作独占旧图）。
+         --export/--candidate 指定候选侧输入（P5 起必填，不再固定 P1/P4
+         路径）；--approval 指定验收 audit.json（slim 必填）；
+         --withdraw <hero/action>（可重复）按动作撤回重建：该动作移出
+         英雄 payload、其独占旧图保留。
+         打包后逐文件核对 + ZIP 校验，产出 release 元数据。
 
 裁剪面（check 验证独占性后才裁）：
-  1. manifest 三动作 clip 帧（wait 100 / jump2 10 / hurt 15，独占）；
-  2. 纸娃娃 bands 独占 PNG：(wukong,wait)=wait_b3/4/5、(wukong,hurt)=
-     hurt_b1/2/3/5（仅被对应段引用）；
-  3. 不裁：paperdoll 共享层（cloth1-4/weapon1，被 walk/run/hit* 使用）、
-     其他英雄/动作帧、共享附件（英雄 147 附件与旧 assets 零交集）。
+  1. 启用动作 manifest clip 帧（独占性逐条核对）；
+  2. 纸娃娃 bands 独占 PNG（仅被对应段引用才裁）；
+  3. 不裁：paperdoll 共享层、其他英雄/动作帧、共享附件。
 """
 from __future__ import annotations
 
@@ -37,8 +37,9 @@ STASH = ROOT.parent / "spine-animation-stash"
 LAYERS = STASH / "monster-pilot/layers"
 VENDOR = ROOT / "third_party/rigby2d"
 MONSTER_CLIP = "monster/6/hit2"
-HERO_EXPORT_SRC = (STASH / "jobs" / "hero-runtime-p1-20261213-01" / "p1a" /
-                   "export" / "hero_actions.json")
+# P5.0.3：默认路径仅为存档命令兼容；新命令显式传 --export/--candidate。
+HERO_EXPORT_DEFAULT = (STASH / "jobs" / "hero-runtime-p1-20261213-01" / "p1a" /
+                       "export")
 NAME = "zmxy1_pygame"
 DLL_PIN = "a2125a3ef7233563392576f15c63181ec1b5775b3ead77c29553348354cf7097"
 
@@ -66,7 +67,7 @@ def load_paperdoll():
     return json.loads((ROOT / "data" / "paperdoll.json").read_text(encoding="utf8"))
 
 
-def compute_trim(actions):
+def compute_trim(actions, export_json):
     """返回 (trim_relpaths, report)；actions = 要启用的英雄动作元组。"""
     manifest = load_manifest()
     paper = load_paperdoll()
@@ -106,7 +107,7 @@ def compute_trim(actions):
                         for f in files(bdir))
 
     # 3. 英雄附件与旧 assets 零交集
-    export = json.loads(HERO_EXPORT_SRC.read_text(encoding="utf8"))
+    export = json.loads(export_json.read_text(encoding="utf8"))
     old_names = {p.name for p in (ROOT / "assets").rglob("*") if p.is_file()}
     hero_names = {info["png"] for info in export["attachments"].values()
                   if info.get("png")}
@@ -121,14 +122,37 @@ def compute_trim(actions):
     return sorted(set(trim)), report
 
 
+def resolve_actions(args):
+    """slim 启用集 = 提名(Assets.HERO_ACTIONS) ∩ 候选 accepted − --withdraw。"""
+    nominated = nominated_actions()
+    if args.candidate is not None:
+        cand = json.loads(args.candidate.read_text(encoding="utf8"))
+        accepted = set(cand["accepted"])
+        unknown = accepted - set(nominated)
+        if unknown:
+            raise SystemExit(
+                f"candidate accepts non-nominated actions {sorted(unknown)}; "
+                "integration session must update Assets.HERO_ACTIONS first")
+    else:
+        accepted = set(nominated)
+    actions = [a for a in nominated if a in accepted]
+    for w in args.withdraw or ():
+        if w not in actions:
+            raise SystemExit(f"--withdraw {w}: not an enabled action {actions}")
+        actions.remove(w)
+    return tuple(actions)
+
+
 def cmd_check(args):
-    actions = tuple(a for a in nominated_actions())
-    if args.variant == "slim-nojump2":
-        actions = tuple(a for a in actions if a != "wukong/jump2")
+    actions = resolve_actions(args)
+    export_dir = args.export or HERO_EXPORT_DEFAULT
+    export_json = export_dir / "hero_actions.json"
     if args.approval:
+        if args.candidate is None:
+            raise SystemExit("--approval requires --candidate")
         from approval import require
-        require(args.approval, actions, HERO_EXPORT_SRC)
-    trim, report = compute_trim(actions)
+        require(args.approval, actions, export_json, args.candidate)
+    trim, report = compute_trim(actions, export_json)
     report["nominated"] = list(actions)
     report["trim_count"] = len(trim)
     (args.out / "trim_report.json").write_text(
@@ -151,19 +175,25 @@ def cmd_check(args):
 
 def cmd_build(args):
     variant = args.variant
-    if variant not in ("full", "slim", "slim-nojump2"):
+    if variant not in ("full", "slim"):
         raise SystemExit("unknown variant")
-    actions = nominated_actions()
-    if variant == "slim-nojump2":
-        actions = tuple(a for a in actions if a != "wukong/jump2")
+    withdrawn = tuple(args.withdraw or ())
     approval_hash = None
     if variant == "full":
         actions = ()
+        export_dir = None
     else:
+        if args.export is None or args.candidate is None or args.approval is None:
+            raise SystemExit("slim build requires --export --candidate --approval")
+        export_dir = args.export
+        actions = resolve_actions(args)
         from approval import require
-        approval_hash = require(args.approval, actions, HERO_EXPORT_SRC)
+        approval_hash = require(args.approval, actions,
+                                export_dir / "hero_actions.json", args.candidate)
     version = datetime.now().strftime("%Y%m%d-%H%M%S")
-    work = ROOT / "build" / f"hero-{variant}-{version}"
+    tag = variant + (("-wd-" + "-".join(w.split("/")[1] for w in withdrawn))
+                     if withdrawn else "")
+    work = ROOT / "build" / f"hero-{tag}-{version}"
     dist = ROOT / "dist" / work.name
     work.mkdir(parents=True)
     dist.mkdir(parents=True)
@@ -190,14 +220,16 @@ def cmd_build(args):
     # 英雄 payload + 裁剪
     assets = work / "assets"
     trim = []
+    trim_rel = set()
     if variant != "full":
-        shutil.copytree(HERO_EXPORT_SRC.parent / "attachments",
+        export_json = export_dir / "hero_actions.json"
+        shutil.copytree(export_dir / "attachments",
                         payload / "hero" / "attachments")
-        export = json.loads(HERO_EXPORT_SRC.read_text(encoding="utf8"))
+        export = json.loads(export_json.read_text(encoding="utf8"))
         export["actions"] = {name: export["actions"][name] for name in actions}
         (payload / "hero" / "hero_actions.json").write_text(
             json.dumps(export, ensure_ascii=False), encoding="utf8")
-        trim, report = compute_trim(actions)
+        trim, report = compute_trim(actions, export_json)
         # trim 为仓库根相对路径（assets/...）；assets 拷贝树内为去前缀路径。
         trim_rel = {p[len("assets/"):] if p.startswith("assets/") else p
                     for p in trim}
@@ -222,7 +254,10 @@ def cmd_build(args):
         shutil.copytree(ROOT / "assets", assets)
 
     meta = {"variant": variant, "version": version, "approval_sha256": approval_hash,
-            "actions": list(actions), "trim": trim,
+            "actions": list(actions), "withdrawn": list(withdrawn), "trim": trim,
+            "export_sha256": (digest(export_json) if variant != "full" else None),
+            "candidate_sha256": (digest(args.candidate) if variant != "full"
+                                 and args.candidate else None),
             "hero_export_sha256": (digest(payload / "hero" / "hero_actions.json")
                                    if variant != "full" else None),
             "git": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
@@ -245,7 +280,8 @@ def cmd_build(args):
     subprocess.run(cmd + ["main.py"], cwd=ROOT, check=True)
     app = dist / NAME
     if variant != "full":
-        if require(args.approval, actions, HERO_EXPORT_SRC) != approval_hash:
+        if require(args.approval, actions, export_dir / "hero_actions.json",
+                   args.candidate) != approval_hash:
             raise ValueError("Approval changed during build")
         sys.path.insert(0, str(ROOT))
         from game.hero_release import validate
@@ -283,7 +319,13 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("check", "build"))
     p.add_argument("--variant", default="slim")
+    p.add_argument("--export", type=Path,
+                   help="candidate-side export dir (hero_actions.json + attachments/)")
+    p.add_argument("--candidate", type=Path,
+                   help="candidate manifest json (candidates.py output)")
     p.add_argument("--approval", type=Path, help="Required fidelity audit for slim builds")
+    p.add_argument("--withdraw", action="append", metavar="HERO/ACTION",
+                   help="rebuild with this action withdrawn (repeatable)")
     p.add_argument("--out", type=Path,
                    default=STASH / "jobs" / "hero-runtime-p4-20261213-04" / "build")
     args = p.parse_args()

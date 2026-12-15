@@ -4,7 +4,7 @@
 简单可修项已直接修复并随本文件同批提交；本文件只收录需要设计决策、较大测试投入
 或明确触发条件才值得动手的条目。
 
-最近更新：2026-12-14（P4.5 审批门/参照审计批次 review 之后）
+最近更新：2026-12-15（P5 walk 提名批次 review 之后）
 
 ## tools/swf_rig/
 
@@ -136,22 +136,22 @@
 - **解决条件**：P4 三动作裁剪面稳定后（首个试装包验收），把 trim 数量
   写进 release.json 的验收基线并在 check 模式比对。
 
-### 12. P4.5 审批/构建工具的低危项（保持 audit3 零漂移，一并挂账）
-- **现状**：P4.5 review 确认可推送，以下低危项经权衡**刻意不修**——
-  `approval.py`/`audit.py`/`build_release.py` 均在 audit3 的 inputs 哈希
-  钉内（已核验零漂移），任何改动都会打破该状态，需重跑 14976
-  checkpoint 审计才能恢复：
-  1. `approval.py:97` rows.json 未按本次 actions 过滤比对——过严方向
-     （fail-closed），当前 90 行 over32 全在 hurt 上无跨动作污染；
-  2. `approval.py:75` schema 不符时报错文案误为 "not approved"；
-  3. `build_release.py` check `--approval` 缺失时裸 OSError（build 有
-     友好文案）；`--variant full` 无特判（trim 报告对 full 有误导）；
-     构建/验收失败路径的孤儿时间戳目录无清理提示；
-  4. P1A 导出路径常量在 approval.py/build_release.py 双处定义；
-  5. `test_hero_release_gate` 顶层 import 有 sys.modules/path 副作用；
-  6. `main.py` P4.4 守卫 required 集合由打包内 manifest 推导——P5 若
-     扩 `renderer=skeletal` 动作须同步提名清单（有意耦合）。
-- **不修原因**：见上；全部是 fail-closed 方向的不便或提示级问题，无
-  安全缺口。
-- **解决条件**：下一次触发 audit 重跑（新动作提名/母带更新）时，随
-  同一次工具迭代批量收口，避免单独打破漂移状态两次。
+### 12. P4.5 审批/构建工具的低危项（收口延后，P5 批次未兑现原约定）
+- **现状**：原约定"下次审计重跑时批量收口"的六项**未收口**：①rows.json
+  未按 actions 过滤（过严方向）；②schema 不符报错文案误为 "not
+  approved"；③check `--approval` 缺失裸 OSError + `--variant full` 无
+  特判；④构建/验收失败路径孤儿时间戳目录无提示；⑤P1A 导出路径常量
+  双处定义；⑥gate 测试顶层 import 副作用。P5 批次确实重跑了审计
+  （merged3，16,512 键）但只覆盖新动作，未顺带收口。
+- **新增两处**（同批评审发现，同属工具指纹钉内）：
+  ⑦`audit.py` 存档命令口径——默认 `--actions` 含 walk 而默认 `--export`
+  指向无 walk 的 P1A 归档时裸 KeyError（P4.5 时代的可用命令失效）；
+  ⑧`merge_export.py` clash 诊断打印的是循环残留变量而非当前冲突键的
+  add 侧内容（失败方向正确，诊断误导）。
+- **不修原因**：`tools/skeletal-hero/*.py`、`game/*.py`、`main.py`、
+  data 均在 merged3 审计的 inputs 指纹钉内（P5 review 已实测零漂移）；
+  任何工具改动都会作废审批链，需重跑审计 + 重建 slim 才能恢复。挂账
+  使钉保持有效；下次 slim 构建/撤回重建被 require 拦下时会自然触发
+  重审计，届时一并收口。
+- **解决条件**：下次触发审计重跑（新动作提名/母带更新/slim 重建）时
+  先收口本条全部八项，再跑审计——不允许再次"重跑但不收口"。

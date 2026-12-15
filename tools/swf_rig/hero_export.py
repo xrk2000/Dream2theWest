@@ -358,6 +358,9 @@ def main(argv=None):
     here = Path(__file__).parent
     export = dict(schema=1, unit="P1A", date=date.today().isoformat(),
                   master=dict(path=str(master), sha256=movie.sha256),
+                  # P5.0.4 枢轴溯源戳：本导出的 pivot 均由登记标记实测中心
+                  # 计算（P4.5 起导出器口径），运行时按原值使用，不再补偿。
+                  pivots="origin-measured-v1",
                   tooling={name: hashlib.sha256((here / name).read_bytes()).hexdigest()
                            for name in ("movie.py", "scene.py", "render.py", "hero_export.py")},
                   actions={}, attachments={}, overrides=[], refs={})

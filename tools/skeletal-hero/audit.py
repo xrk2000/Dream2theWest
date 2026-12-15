@@ -1,4 +1,10 @@
-"""Compare actual battle draws and UI surfaces against complete SWF poses."""
+"""Compare actual battle draws and UI surfaces against complete SWF poses.
+
+P5.0.3/0.5: --actions selects the audited subset; --export/--candidate point
+at the candidate side (no fixed P4 paths); the effective appearance set is
+derived from item equip rules and must match the master config matrix.
+"""
+import argparse
 import hashlib
 import json
 import sys
@@ -6,14 +12,25 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 
-from approval import EXPORT, CANDIDATE, fingerprints, read, validate_rows
-from reference import ACTIONS, MASTER, Movie, PARTS, pose, sha
+from approval import expected, fingerprints, read, validate_rows
+from reference import DEFAULT_CONFIG, MASTER, PARTS, Movie, pose, sha, load_actions
 import numpy as np
 import pygame as pg
 from game.backpack import build_preview_surface
 from game.skeletal_hero import SkeletalHeroRegistry
 from game.items import ITEMS, appearance_id, can_equip
 from tools.swf_rig.render import Track
+
+
+def rule_appearances(hero="wukong"):
+    """Effective cloth/weapon appearance ids from item equip rules (P5.0.5).
+    appearance_id(None) = bare hands: id 1 in both slots."""
+    bare = appearance_id(None)
+    cloth = {bare} | {appearance_id(i) for i in ITEMS
+                      if i["slot"] == "zbfj" and can_equip(i, hero)}
+    weapon = {bare} | {appearance_id(i) for i in ITEMS
+                       if i["slot"] == "zbwq" and can_equip(i, hero)}
+    return cloth, weapon
 
 
 def source_order(nodes, c, w):
@@ -75,21 +92,28 @@ def compare(key, ref, drawn, order, got):
     return row
 
 
-def inspect(ref, registry, actions):
+def inspect(ref, registry, actions, cfg, all_actions):
     movie = Movie(MASTER.read_bytes())
-    outer = movie.timeline(movie.classes["export.hero.Role1"])
+    hero = actions[0].split("/")[0]
+    outer = movie.timeline(movie.classes[cfg["heroes"][hero]["outer_class"]])
     index = read(ref/"index.json")
     files = {p.relative_to(ref).as_posix():sha(p) for p in (ref/"render").rglob("*.png")}
     if files != index["files"]:
         raise ValueError("Reference images changed")
     assets = SimpleNamespace(hero_entry=registry.get)
+    previews = {name: cfg["heroes"][name.split("/")[0]]["actions"]
+                .get(name.split("/")[1], {}).get("preview_frames")
+                for name in actions}
+    crops = {name: cfg["heroes"][name.split("/")[0]]["actions"]
+             .get(name.split("/")[1], {}).get("preview_crop")
+             for name in actions}
     for r in index["rows"]:
         a,c,w = r["action"],r["cloth"],r["weapon"]
-        name = "wukong/"+a
+        name = a
         if name not in actions:
             continue
-        count,_,_,fx,fy = ACTIONS[a]
-        body, = [o for o in outer.frames[outer.labels[a]-1] if o.name=="body"]
+        count,_,_,fx,fy = all_actions[name]
+        body, = [o for o in outer.frames[outer.labels[name.split("/")[1]]-1] if o.name=="body"]
         entry = registry.get(name)
         track = Track(ref,r["sid"],r["seq"])
         for f,num in enumerate(r["seq"],1):
@@ -112,31 +136,43 @@ def inspect(ref, registry, actions):
                 else:
                     result["mirror"] = compare(key,mirror,drawn,order,got)["over32"]
                 yield result
-                if a=="wait" and side==-1 and f<=62:
-                    # Independent UI crop, P0 layout screen coordinates minus panel origin.
-                    crop = pg.Rect(197-127,173-75,114,97)
+                pv = previews[name]
+                if pv and side==-1 and f<=pv:
+                    # Independent UI crop from the config (P0 layout screen
+                    # coordinates minus panel origin).
+                    cx, cy, cw, ch = crops[name]
+                    crop = pg.Rect(cx, cy, cw, ch)
                     reference = blank()
                     reference.blit(ref_canvas,crop.topleft,crop)
-                    preview = build_preview_surface(assets,"wukong",f-1,c,w)
+                    preview = build_preview_surface(assets,name.split("/")[0],f-1,c,w)
                     row = compare((*key[:-1],"preview"),reference,preview,order,got)
                     if not crop.contains(preview.get_bounding_rect()):
                         row["errors"].append("crop")
                     yield row
 
 
-def run(ref,out):
+def run(ref,out,actions=None,export=None,candidate=None,config=DEFAULT_CONFIG):
     out.mkdir(parents=True)
     pg.display.init()
-    for slot,n in (("zbfj",6),("zbwq",8)):
-        ids = {appearance_id(None)} | {appearance_id(i) for i in ITEMS
-               if i["slot"]==slot and can_equip(i,"wukong")}
-        if ids != set(range(1,n+1)):
-            raise ValueError("Update appearance matrix")
-    actions = ["wukong/"+a for a in ACTIONS]
-    inputs = fingerprints(actions,EXPORT,CANDIDATE,ref)
-    registry = SkeletalHeroRegistry(EXPORT)
-    rows = list(inspect(ref,registry,actions))
-    if inputs != fingerprints(actions,EXPORT,CANDIDATE,ref):
+    if export is not None and export.is_dir():
+        export = export/"hero_actions.json"
+    if not actions:
+        actions = sorted(load_actions(config)[0])
+    _, cfg = load_actions(config, actions)
+    all_actions = load_actions(config, actions)[0]
+    cloth, weapon = rule_appearances(actions[0].split("/")[0])
+    cloth, weapon = rule_appearances(actions[0].split("/")[0])
+    want_cloth = set(range(1, cfg["appearances"]["cloth"][1]+1))
+    want_weapon = set(range(1, cfg["appearances"]["weapon"][1]+1))
+    if (cloth != want_cloth or weapon != want_weapon):
+        raise ValueError(
+            f"Appearance rules changed: derived cloth={sorted(cloth)} "
+            f"weapon={sorted(weapon)} vs config {sorted(want_cloth)}/{sorted(want_weapon)}; "
+            "update reference_config.json and regenerate references")
+    inputs = fingerprints(actions,export,candidate,ref,config)
+    registry = SkeletalHeroRegistry(export)
+    rows = list(inspect(ref, registry, actions, cfg, all_actions))
+    if inputs != fingerprints(actions,export,candidate,ref,config):
         raise ValueError("Audit inputs changed")
     groups = defaultdict(list)
     for row in rows:
@@ -160,11 +196,29 @@ def run(ref,out):
             print(e)
     report = dict(schema=1,accepted=accepted,reference=str(ref),inputs=inputs,
                   results_sha256=sha(results),count=len(rows),
+                  actions=actions,
                   errors=Counter(e for r in rows for e in r["errors"]))
     (out/"audit.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     print(len(rows),accepted,report["errors"])
     return int(len(accepted)!=len(actions))
 
 
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("ref", type=Path)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--actions", help="comma-separated hero/action subset (default: all in config)")
+    ap.add_argument("--export", type=Path, default=None)
+    ap.add_argument("--candidate", type=Path, default=None,
+                    help="candidate manifest; omitted -> bootstrap audit (nomination "
+                         "is enforced later by build_release --approval)")
+    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    args = ap.parse_args(argv)
+    from approval import EXPORT
+    actions = args.actions.split(",") if args.actions else None
+    sys.exit(run(args.ref.resolve(), args.out.resolve(), actions,
+                 args.export or EXPORT, args.candidate, args.config))
+
+
 if __name__ == "__main__":
-    sys.exit(run(Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve()))
+    main()

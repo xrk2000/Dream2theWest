@@ -1,4 +1,10 @@
-"""Unsplit Wukong reference. No candidate clocks, rig or attachment input."""
+"""Unsplit Wukong reference. No candidate clocks, rig or attachment input.
+
+P5.0.2/0.3: master-side inputs live in reference_config.json (per-hero action
+labels, frame counts, independently reviewed feet); actions selectable via
+--actions. Only the master SWF and this config are read.
+"""
+import argparse
 import hashlib
 import json
 import sys
@@ -13,9 +19,26 @@ from tools.swf_rig.render import Compiler, export
 
 MASTER = ROOT.parent / "zmxy1_swf/母带/角色/已还原/Role_v7.swf"
 PARTS = {143:"cloth2", 152:"cloth4", 160:"cloth3", 186:"cloth1"}
-# P0 source frame counts, anchors and independently reviewed game registration.
-ACTIONS = {"wait": (100,40.5,135.2,42.22,142), "jump2": (10,52,100,47.15,86.85),
-           "hurt": (15,29.9,76.4,32.95,86)}
+DEFAULT_CONFIG = Path(__file__).parent / "reference_config.json"
+
+
+def load_actions(config_path=DEFAULT_CONFIG, wanted=None):
+    """{action: (frames, anchor_x, anchor_y, feet_x, feet_y)} from config."""
+    cfg = json.loads(Path(config_path).read_bytes())
+    actions = {}
+    for hero, hcfg in cfg["heroes"].items():
+        for name, info in hcfg["actions"].items():
+            actions[f"{hero}/{name}"] = (
+                info["frames"], info["anchor"][0], info["anchor"][1],
+                info["feet"][0], info["feet"][1])
+    if wanted:
+        missing = [w for w in wanted if w not in actions]
+        if missing:
+            raise SystemExit(f"actions not in config: {missing}")
+        return {k: actions[k] for k in wanted}, cfg
+    return actions, cfg
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -51,19 +74,28 @@ def pose(movie, sid, frame, elapsed, cloth, weapon, order):
     return tuple(result)
 
 
-def generate(out):
+def generate(out, config_path=DEFAULT_CONFIG, wanted=None):
+    actions, cfg = load_actions(config_path, wanted)
     out.mkdir(parents=True)
     movie = Movie(MASTER.read_bytes())
-    outer = movie.timeline(movie.classes["export.hero.Role1"])
     compiler = Compiler(movie)
     rows = []
-    for action,(count,x,y,_,_) in ACTIONS.items():
-        body, = [o for o in outer.frames[outer.labels[action]-1] if o.name == "body"]
+    outer_cache = {}
+    for action, (count, x, y, _, _) in actions.items():
+        hero = action.split("/")[0]
+        outer = outer_cache.get(hero)
+        if outer is None:
+            outer = movie.timeline(
+                movie.classes[cfg["heroes"][hero]["outer_class"]])
+            outer_cache[hero] = outer
+        body, = [o for o in outer.frames[outer.labels[action.split("/")[1]]-1] if o.name == "body"]
         if len(movie.timeline(body.symbol).frames) != count:
             raise ValueError(action)
         root = Matrix(x=x,y=y-45) @ body.matrix
-        for c in range(1,7):
-            for w in range(1,9):
+        cloth_n = cfg["appearances"]["cloth"][1]
+        weapon_n = cfg["appearances"]["weapon"][1]
+        for c in range(1, cloth_n+1):
+            for w in range(1, weapon_n+1):
                 poses, orders = [], []
                 for f in range(1,count+1):
                     order = []
@@ -73,13 +105,14 @@ def generate(out):
                     orders.append(order)
                 compiler.track(poses)
                 rows.append(dict(action=action,cloth=c,weapon=w,orders=orders))
-    swf, tracks = compiler.finish((256,256),24)
+    swf, tracks = compiler.finish(tuple(cfg["canvas"]), cfg["fps"])
     (out/"poses.swf").write_bytes(swf)
     export(out,tracks)
     for row,(sid,seq) in zip(rows,tracks.items(),strict=True):
         row.update(sid=sid,seq=seq)
     files = {p.relative_to(out).as_posix():sha(p) for p in (out/"render").rglob("*.png")}
-    data = dict(master=sha(MASTER), source=source_hashes(), rows=rows, files=files)
+    data = dict(master=sha(MASTER), source=source_hashes(), rows=rows, files=files,
+                config=str(Path(config_path).resolve()))
     (out/"index.json").write_text(json.dumps(data),encoding="utf8")
     print(len(rows),len(files))
 
@@ -88,5 +121,15 @@ def source_hashes():
     return {p.name:sha(p) for p in [Path(__file__),*(ROOT/"tools/swf_rig").glob("*.py")]}
 
 
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("out", type=Path)
+    ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
+    ap.add_argument("--actions", help="comma-separated hero/action subset")
+    args = ap.parse_args(argv)
+    wanted = args.actions.split(",") if args.actions else None
+    generate(args.out.resolve(), args.config, wanted)
+
+
 if __name__ == "__main__":
-    generate(Path(sys.argv[1]).resolve())
+    main()

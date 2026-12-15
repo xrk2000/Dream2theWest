@@ -1,47 +1,72 @@
-"""Evidence required before discarding any legacy frame."""
+"""Evidence required before discarding any legacy frame.
+
+P5.0.2/0.3: expected checkpoints and frame counts come from
+reference_config.json; the candidate manifest is a parameter (the fixed P4
+paths remain as defaults so archived P4 commands keep working).
+"""
 import json
 from pathlib import Path
-from reference import ACTIONS, ROOT, MASTER, sha, source_hashes
+from reference import ROOT, MASTER, load_actions, sha, source_hashes
 
 JOBS = ROOT.parent/"spine-animation-stash/jobs"
 CANDIDATE = JOBS/"hero-runtime-p4-20261213-04/candidate/hero_candidates.json"
 EXPORT = JOBS/"hero-runtime-p1-20261213-01/p1a/export/hero_actions.json"
+CONFIG = Path(__file__).parent/"reference_config.json"
 
 
 def read(p):
     return json.loads(p.read_bytes())
 
 
-def expected(actions):
+def expected(actions, config=CONFIG):
+    """Full checkpoint key set: 48 appearances x frames x 2 sides battle,
+    plus preview keys for actions whose config declares preview_frames."""
+    all_actions, cfg = load_actions(config, actions)
+    cloth = range(cfg["appearances"]["cloth"][0], cfg["appearances"]["cloth"][1]+1)
+    weapon = range(cfg["appearances"]["weapon"][0], cfg["appearances"]["weapon"][1]+1)
     for name in actions:
-        for c in range(1, 7):
-            for w in range(1, 9):
-                for f in range(1, ACTIONS[name.split("/")[1]][0]+1):
+        hero, act = name.split("/")
+        count = all_actions[name][0]
+        preview = cfg["heroes"][hero]["actions"].get(act, {}).get("preview_frames")
+        for c in cloth:
+            for w in weapon:
+                for f in range(1, count+1):
                     for side in (-1, 1):
-                        yield (name,c,w,f,side,"battle")
-                    if name == "wukong/wait" and f <= 62:
-                        yield (name,c,w,f,-1,"preview")
+                        yield (name, c, w, f, side, "battle")
+                    if preview and f <= preview:
+                        yield (name, c, w, f, -1, "preview")
 
 
-def fingerprints(actions, export, candidate, ref):
-    data, nomination = read(export), read(candidate)
-    if (data["schema"] != 1 or data["master"]["sha256"] != sha(MASTER)
-            or nomination["rejected"].get("_global")):
-        raise ValueError("Invalid export or global rejection")
-    paths = [export,candidate,MASTER,ref/"index.json",ROOT/"main.py",
-             ROOT/"data/items.json",ROOT/"assets/manifest.json",ROOT/"data/paperdoll.json"]
+def fingerprints(actions, export, candidate, ref, config=CONFIG):
+    """candidate=None 时为 bootstrap 口径：只校验导出/母带/附件/参考新鲜度，
+    不做候选提名检查（audit 先于候选存在；提名检查在构建期 require 强制）。
+    指纹面 = 可信输入（代码/母带/输入表/导出/附件/参考）；派生产物（候选、
+    rows、复核）不入指纹——其完整性由 require 的 results_sha256 / 复核绑定 /
+    export_sha256 各自强制，且 audit 与 require 两处口径必须一致。"""
+    all_actions, _ = load_actions(config, actions)
+    data = read(export)
+    if data["schema"] != 1 or data["master"]["sha256"] != sha(MASTER):
+        raise ValueError("Invalid export")
+    paths = [export, MASTER, ref/"index.json", ROOT/"main.py",
+             ROOT/"data/items.json", ROOT/"assets/manifest.json", ROOT/"data/paperdoll.json"]
     paths.extend((ROOT/"game").rglob("*.py"))
     paths.extend(Path(__file__).parent.glob("*.py"))
+    if candidate is not None:
+        nomination = read(candidate)
+        if nomination["rejected"].get("_global"):
+            raise ValueError("Global rejection in candidate")
     for name in actions:
-        if name not in nomination["accepted"] or name in nomination["rejected"]:
-            raise ValueError(f"Not accepted: {name}")
-        evidence = nomination["fingerprints"][name]
+        if candidate is not None:
+            nomination = read(candidate)
+            if name not in nomination["accepted"] or name in nomination["rejected"]:
+                raise ValueError(f"Not accepted: {name}")
+            evidence = nomination["fingerprints"][name]
+            if (evidence["export_sha256"] != sha(export) or not evidence["evidence"]):
+                raise ValueError(f"Stale evidence for {name}")
         row = data["actions"][name]
-        if (evidence["export_sha256"] != sha(export) or not evidence["evidence"]
-                or evidence["frames"] != row["frames"] or len(row["frames_data"]) != row["frames"]
-                or row["frames"] != ACTIONS[name.split("/")[1]][0]):
+        if (len(row["frames_data"]) != row["frames"]
+                or row["frames"] != all_actions[name][0]):
             raise ValueError(f"Stale evidence for {name}")
-        paths.extend(map(Path,evidence["evidence"]))
     for art in data["attachments"].values():
         if art.get("png"):
             p = export.parent/"attachments"/art["png"]
@@ -68,7 +93,7 @@ def validate_rows(rows, actions, reviewed=()):
         raise ValueError(f"Missing {len(pending)} checkpoints, e.g. {next(iter(pending))}")
 
 
-def require(report, actions, export=EXPORT):
+def require(report, actions, export=EXPORT, candidate=CANDIDATE):
     if not report:
         raise ValueError("Slim build requires --approval <audit.json>")
     doc = read(report)
@@ -86,14 +111,14 @@ def require(report, actions, export=EXPORT):
         accepted.update(k[0] for k in reviewed)
     if not set(actions) <= accepted:
         raise ValueError("Requested actions not approved")
-    current = fingerprints(actions,export,CANDIDATE,Path(doc["reference"]))
-    if any(doc["inputs"].get(k) != v for k,v in current.items()):
+    current = fingerprints(actions, export, candidate, Path(doc["reference"]))
+    if any(doc["inputs"].get(k) != v for k, v in current.items()):
         raise ValueError("Inputs changed since audit")
     results = report.with_name("rows.json")
     if sha(results) != doc["results_sha256"]:
         raise ValueError("Changed audit rows")
     rows = read(results)
-    validate_rows(rows,actions,reviewed)
+    validate_rows(rows, actions, reviewed)
     if reviewed and reviewed != {tuple(r["key"]) for r in rows if r["errors"] == ["review_over32"]}:
         raise ValueError("Visual review keys do not match")
     return sha(review_path) if reviewed else sha(report)

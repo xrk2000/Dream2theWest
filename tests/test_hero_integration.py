@@ -42,7 +42,8 @@ class HeroIntegrationTest(unittest.TestCase):
     def test_nomination_list(self):
         assets = Assets(defer=True, skeletal_hero=self.reg)
         self.assertIsNotNone(assets.hero_entry("wukong/wait"))
-        # P3A：jump2 已提名；P3B：hurt 已提名；walk 根本不在导出里。
+        # P3A：jump2 已提名；P3B：hurt 已提名；P5.1：walk 已提名但本测试
+        # 用的 P1A 存档导出未含该条目（合并导出经门验收后启用）。
         self.assertIsNotNone(assets.hero_entry("wukong/jump2"))
         self.assertIsNotNone(assets.hero_entry("wukong/hurt"))
         self.assertIsNone(assets.hero_entry("wukong/walk"))

@@ -46,7 +46,9 @@ def _make_export(base: Path):
     weapon1.fill((255, 0, 255, 255))
     name_v = _png(weapon1, base / "attachments/V.png")
     export = {
-        "schema": 1, "unit": "TEST", "actions": {
+        "schema": 1, "unit": "TEST",
+        "pivots": "origin-measured-v1",
+        "actions": {
             "hero/test": {
                 "frames": 2, "loop": True, "canvas": [8, 4], "anchor": [0, 0],
                 "shift": [0, 0], "sprite": 1,
