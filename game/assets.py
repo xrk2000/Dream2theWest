@@ -158,11 +158,16 @@ class Assets:
     # 撤回门见 jobs/hero-p5-wukong-hit1-20261215-04、-hit2-20261215-05）；
     # P5.4 追加 hit3（连击第三段；母带衣层剪切经 --allow-shear 放行、运行时
     # decompose 丢弃与旧纸娃娃同口径，门见 jobs/hero-p5-wukong-hit3-20261215-06）。
+    # P5.5/P5.6 追加 hit4–hit6/hit8/hit9（技能批；门证据见
+    # jobs/hero-p5-wukong-hit4-20261216-01 与 hero-p5-wukong-hit7-20261216-02
+    # ——后者承载本批全部证据）。hit7 经用户确认缓做：母带参考渲染 vs 运行时
+    # 渲染的火焰帧分歧未解（render.py 无界 sprite 界限问题，见 P5.6 报告 §4/§8），
+    # 17 动作余 hit7/hit10 未提名。
     HERO_ACTIONS = ("wukong/wait", "wukong/jump2", "wukong/hurt",
                     "wukong/walk", "wukong/run", "wukong/jump1",
                     "wukong/jump3", "wukong/hit1", "wukong/hit2",
                     "wukong/hit3", "wukong/hit4", "wukong/hit5",
-                    "wukong/hit6")
+                    "wukong/hit6", "wukong/hit8", "wukong/hit9")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
