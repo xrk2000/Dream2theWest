@@ -51,11 +51,19 @@ def static_sig(node):
     return hashlib.sha256(repr(parts).encode()).hexdigest()[:16]
 
 
-def check_matrix(m, where):
-    """Flash 授权矩阵 = 旋转 ∘ 轴对齐缩放(可镜像) ∘ 平移；剪切或奇异即报错。"""
+def check_matrix(m, where, allow_shear=False):
+    """Flash 授权矩阵 = 旋转 ∘ 轴对齐缩放(可镜像) ∘ 平移；剪切或奇异即报错。
+
+    allow_shear=True（--allow-shear 按动作 opt-in）：放行剪切并返回剪切量
+    a*c+b*d 供绑定留痕——运行时 decompose 按既定契约丢弃剪切（与旧纸娃娃
+    _affine 同口径），审计对母带（含剪切）的偏差走 review_over32 人工复核。
+    奇异矩阵任何情况下仍拒绝。返回剪切量（未舍入）。
+    """
     shear = m.a * m.c + m.b * m.d
-    check(abs(shear) < 1e-4, f"Sheared matrix unsupported at {where}: {m.values()}")
+    if abs(shear) >= 1e-4:
+        check(allow_shear, f"Sheared matrix unsupported at {where}: {m.values()}")
     check(abs(m.a * m.d - m.b * m.c) > 1e-6, f"Singular matrix at {where}: {m.values()}")
+    return shear
 
 
 def inv_matrix(m):
@@ -88,11 +96,24 @@ def containers(nodes, path="", found=None):
     return found
 
 
-def _leaf(node, world):
+def _leaf(node, world, effect=None):
+    """静态叶附件渲染节点。effect=(filters,color,blend,opaque)：把带滤镜
+    MovieClip 祖先（如 hit3 火焰 254 的外层辉光）烘焙进叶子 item——母带对
+    该子树渲染 filter/color，导出侧折叠 MovieClip 时不能丢。effect 计入 sig。"""
     obj = node.item
-    return dict(world=world, inner=None,
-                nodes=[replace(node, item=replace(obj, matrix=Matrix()))],
-                sig=static_sig(node))
+    if effect is not None:
+        obj = replace(obj, filters=effect[0], color=effect[1],
+                      blend=effect[2], opaque=effect[3])
+    eff_node = replace(node, item=obj)
+    leaf = dict(world=world, inner=None,
+                nodes=[replace(eff_node, item=replace(obj, matrix=Matrix()))],
+                sig=static_sig(eff_node))
+    if effect is not None:
+        # 裸内容节点（无祖先 effect，保留自身属性）：game_feet 的 body 包围盒
+        # 用裸尺寸/枢轴——烘焙图含滤镜辉光 padding，会让注册点随辉光漂移
+        # （P5.4 hit3 实证：251 辉光使 game_feet.x 漂 +2.5，全身错位）。
+        leaf["bare_nodes"] = [replace(node, item=replace(node.item, matrix=Matrix()))]
+    return leaf
 
 
 def weapon8_leaves(nodes, parent, path="", out=None):
@@ -117,11 +138,15 @@ def weapon8_leaves(nodes, parent, path="", out=None):
     return out
 
 
-def export_action(movie, action, sprite, frames_n, root):
-    """返回 (bindings, art_nodes)；bindings 为逐帧参数化绑定列表。
+def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
+    """返回 (bindings, art_nodes, bare_nodes)；bindings 为逐帧参数化绑定列表。
     root = scene.root_matrix(plan)：与 render/trace 同一根变换，世界坐标
-    因此与母带参考同一空间。"""
-    bindings, art_nodes = [], {}
+    因此与母带参考同一空间。allow_shear：仅放行衣容器剪切（hit3 实证剪切
+    只在 cloth 层），body/weapon 仍拒绝；剪切量记入绑定 entry.shear 留痕。
+    带滤镜/着色的 body MovieClip（hit3 火焰 254 外层辉光、hit1/2 的 203）
+    折叠时把其 effect 烘焙进唯一静态子附件（_leaf effect），与母带 filter
+    渲染一致；嵌套或多子滤镜 clip fail-closed。"""
+    bindings, art_nodes, bare_nodes = [], {}, {}
     for f in range(1, frames_n + 1):
         bare = resolve(movie, sprite, f, {})
         found = containers(bare)
@@ -138,22 +163,28 @@ def export_action(movie, action, sprite, frames_n, root):
 
         def add_art(art_key, leaf, role, path, sym, inner=None, local=None):
             art_nodes.setdefault(art_key, (action, f"frame{f}", leaf["nodes"], sym))
+            if "bare_nodes" in leaf:
+                bare_nodes.setdefault(art_key, leaf["bare_nodes"])
             entries.append(dict(path=path, symbol=sym, role=role, inner=inner,
                                 world=mround(leaf["world"]),
                                 local=mround(local) if local is not None else None,
                                 vis=True, art=art_key))
 
-        def walk(tree, parent, path=""):
+        def walk(tree, parent, path="", effect=None):
             for nd in tree:
                 obj = nd.item
                 key = f"{path}/{obj.depth}" if path else str(obj.depth)
                 world = parent @ obj.matrix
                 kind = found.get(key)
                 if kind and kind[0] == "cloth":
-                    check_matrix(world, f"{action} f{f} {key}")
-                    entries.append(dict(path=key, symbol=obj.symbol, role="cloth",
-                                        part=kind[1], world=mround(world),
-                                        vis=obj.visible))
+                    shear = check_matrix(world, f"{action} f{f} {key}",
+                                         allow_shear=allow_shear)
+                    entry = dict(path=key, symbol=obj.symbol, role="cloth",
+                                 part=kind[1], world=mround(world),
+                                 vis=obj.visible)
+                    if abs(shear) >= 1e-4:
+                        entry["shear"] = round(shear, 4)
+                    entries.append(entry)
                 elif kind and kind[0] == "weapon":
                     check_matrix(world, f"{action} f{f} {key}")
                     entries.append(dict(path=key, symbol=obj.symbol, role="weapon",
@@ -172,14 +203,27 @@ def export_action(movie, action, sprite, frames_n, root):
                 elif nd.frame is None:
                     check(not obj.mask, f"Mask unsupported at {key}")
                     check_matrix(world, f"{action} f{f} {key}")
-                    add_art(f"body/{obj.symbol}/{static_sig(nd)}", _leaf(nd, world),
+                    leaf = _leaf(nd, world, effect)
+                    add_art(f"body/{obj.symbol}/{leaf['sig']}", leaf,
                             "body", key, obj.symbol)
                 else:
                     internals[key] = nd.frame
-                    walk(nd.children, world, key)
+                    if obj.filters or obj.color or obj.blend or obj.opaque:
+                        check(effect is None,
+                              f"Nested filtered clip {obj.symbol} unsupported at {key}")
+                        # 空帧（如 254 f10+）无子=无内容，effect 无处烘焙，walk 空转。
+                        check(len(nd.children) <= 1,
+                              f"Filtered clip {obj.symbol} must wrap at most one child at {key}")
+                        if nd.children:
+                            check(nd.children[0].frame is None,
+                                  f"Filtered clip {obj.symbol} must wrap a static child at {key}")
+                        child_effect = (obj.filters, obj.color, obj.blend, obj.opaque)
+                    else:
+                        child_effect = effect
+                    walk(nd.children, world, key, child_effect)
         walk(nodes, root)
         bindings.append(dict(frame=f, entries=entries, internals=internals))
-    return bindings, art_nodes
+    return bindings, art_nodes, bare_nodes
 
 
 def _placeholder(symbol, name):
@@ -230,15 +274,24 @@ def compiler_build(movie, compiler):
     return b"CWS" + bytes([max(movie.version, 10)]) + struct.pack("<I", len(body) + 8) + zlib.compress(body)
 
 
-def render_art(movie, out, art_nodes):
-    """一次 ffdec 调用渲染全部附件图；返回 {art_key: {png,size,pivot,sha256}}。"""
+def render_art(movie, out, art_nodes, bare_nodes=None):
+    """一次 ffdec 调用渲染全部附件图；返回 {art_key: {png,size,pivot,sha256}}。
+
+    bare_nodes：{art_key: 裸内容节点}（烘焙附件的无 effect 版本，见 _leaf）。
+    同轨道加渲染裸变体，尺寸/枢轴记入 meta["bare"]：game_feet 的 body 包围
+    盒用它，注册点不随辉光 padding 漂移；放置仍用烘焙图自身 size/pivot。"""
     import pygame
     import numpy as np
     compiler = render.Compiler(movie)
     keys = sorted(art_nodes)
-    commands = []
+    items = []
     for art_key in keys:
         _action, _where, nodes, _sym = art_nodes[art_key]
+        items.append((art_key, nodes, False))
+        if bare_nodes is not None and art_key in bare_nodes:
+            items.append((art_key, bare_nodes[art_key], True))
+    commands = []
+    for _key, nodes, _bare in items:
         sid = compiler.still(nodes)
         marker = replace(Instance(2, compiler.mark, 1),
                          matrix=Matrix(x=MARK_OFFSET, y=MARK_OFFSET))
@@ -253,7 +306,7 @@ def render_art(movie, out, art_nodes):
     attach_dir = out / "attachments"
     attach_dir.mkdir(exist_ok=True)
     result = {}
-    for index, art_key in enumerate(keys, 1):
+    for index, (art_key, _nodes, is_bare) in enumerate(items, 1):
         path = out / "render" / f"DefineSprite_{track_sid}" / f"{index}.png"
         check(path.is_file(), f"ffdec missing art frame {path}")
         image = pygame.image.load(str(path))
@@ -268,6 +321,14 @@ def render_art(movie, out, art_nodes):
         check(len(mx) == 64 and int(mx.max()-mx.min()) == 7 and int(my.max()-my.min()) == 7,
               f"{art_key}: missing or ambiguous registration marker")
         origin = (int(mx.min())+4-MARK_OFFSET, int(my.min())+4-MARK_OFFSET)
+        if is_bare:
+            # 裸内容尺寸/枢轴（无裁剪落盘）：game_feet 稳定口径。
+            if content.any():
+                ys, xs = np.nonzero(content)
+                result[art_key]["bare"] = dict(
+                    size=[int(xs.max()-xs.min()+1), int(ys.max()-ys.min()+1)],
+                    pivot=[int(origin[0]-int(xs.min())), int(origin[1]-int(ys.min()))])
+            continue
         if content.any():
             ys, xs = np.nonzero(content)
             x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
@@ -343,6 +404,10 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description="P1A hero action export")
     ap.add_argument("--out", required=True)
     ap.add_argument("--actions", default="wait,jump2,hurt")
+    ap.add_argument("--allow-shear", default="",
+                    help="逗号分隔动作名单：这些动作的衣(cloth)容器剪切矩阵放行"
+                         "（如 hit3）；剪切量记入绑定 entry.shear，运行时按既定"
+                         "契约丢弃（与旧纸娃娃同口径）。默认空=全部拒绝剪切。")
     ap.add_argument("--no-art", action="store_true", help="仅结构绑定，不渲染附件图")
     ap.add_argument("--inject", choices=["unknown_art", "frame_oob", "missing_override"],
                     help="故障注入：校验必须报错")
@@ -365,14 +430,20 @@ def main(argv=None):
                            for name in ("movie.py", "scene.py", "render.py", "hero_export.py")},
                   actions={}, attachments={}, overrides=[], refs={})
     all_art = {}
+    all_bare = {}
+    shear_ok = {a.strip().removeprefix("wukong/")
+                for a in args.allow_shear.split(",") if a.strip()}
     for action in args.actions.split(","):
+        action = action.strip()
         info = scene.clip_info(f"wukong/{action}")
         _movie, plan = scene.discover(f"wukong/{action}", swf=master)
         sprite = plan["sprite"]
         root = scene.root_matrix(plan)
         frames_n = info.get("logical_frames", len(info["frames"]))
-        bindings, art_nodes = export_action(movie, action, sprite, frames_n, root)
+        bindings, art_nodes, bare = export_action(movie, action, sprite, frames_n,
+                                                  root, allow_shear=action in shear_ok)
         all_art.update(art_nodes)
+        all_bare.update(bare)
         if not args.no_art:
             all_art.update(appearance_art_nodes(movie, action))
         export["actions"][f"wukong/{action}"] = dict(
@@ -411,7 +482,7 @@ def main(argv=None):
                 source=f"override:{src.name}")
             export["overrides"].append(dict(scope=spec["scope"], art=[art_key]))
     if not args.no_art:
-        for key, meta in render_art(movie, out, all_art).items():
+        for key, meta in render_art(movie, out, all_art, all_bare).items():
             export["attachments"][key].update(meta)
     # P1D.2 游戏注册点：旧 clip 的 anchor 是「身体脚中心」约定（wait anchor
     # (40.5,135.2) ≈ 旧版裸身 PNG 内容中心 (39.5,139)）。英雄路径把 master 空间
@@ -426,8 +497,10 @@ def main(argv=None):
             meta = export["attachments"].get(entry.get("art") or "")
             if not meta or meta.get("size") in (None, [0, 0]):
                 continue
-            w, h = meta["size"]
-            px, py = meta["pivot"]
+            # 烘焙附件用裸尺寸/枢轴（meta["bare"]）：注册点不随辉光漂移。
+            use = meta.get("bare") or meta
+            w, h = use["size"]
+            px, py = use["pivot"]
             a, b, c, d, x, y = entry["world"]
             for lx, ly in ((-px, -py), (w - px, -py), (-px, h - py), (w - px, h - py)):
                 wx, wy = a * lx + c * ly + x, b * lx + d * ly + y

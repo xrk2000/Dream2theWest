@@ -39,6 +39,48 @@ def content(att):
     return {k: v for k, v in att.items() if k != "source"}
 
 
+def _aa_within_tolerance(base_att, add_att, base_dir, add_dir,
+                         max_px=8, max_delta=1):
+    """FFDec 非确定性容忍：同一 track 内附件渲染受同轨其他附件影响（亚像素/
+    抗锯齿），base 与 add 的 body art 不同 → 共享 cloth/weapon 附件出现少量
+    抗锯齿偏差。仅当尺寸与枢轴相同、且逐像素差异 <= max_px 个、每通道差
+    <= max_delta 时判为抗锯齿偏差（放行，用 base 版本）；否则返回 False。"""
+    if base_att.get("size") != add_att.get("size"):
+        return False
+    if base_att.get("pivot") != add_att.get("pivot"):
+        return False
+    if not base_att.get("png") or not add_att.get("png"):
+        return False
+    bp = base_dir / "attachments" / base_att["png"]
+    ap = add_dir / "attachments" / add_att["png"]
+    if not (bp.is_file() and ap.is_file()):
+        return False
+    import numpy as np
+    import pygame
+    if not pygame.display.get_init():
+        pygame.display.init()
+    if pygame.display.get_surface() is None:
+        pygame.display.set_mode((1, 1))
+
+    def _arr(p):
+        im = pygame.image.load(str(p))
+        a = np.frombuffer(pygame.image.tobytes(im, "RGBA"), np.uint8)
+        return a.reshape(im.get_height(), im.get_width(), 4)
+
+    ba, aa = _arr(bp), _arr(ap)
+    if ba.shape != aa.shape:
+        return False
+    diff = (np.abs(ba.astype(int) - aa.astype(int)) > max_delta).any(axis=2)
+    px = int(diff.sum())
+    if px > max_px:
+        return False
+    union = int(((ba[:, :, 3] > 0) | (aa[:, :, 3] > 0)).sum())
+    # 相对上限：抗锯齿差只出现在边缘，占比极小；绝对上限 8px 对小图
+    # （如 2x2 测试图）可能已是全部内容，须按不透明并集占比收紧。
+    limit = min(max_px, max(1, int(0.005 * union)))
+    return px <= limit
+
+
 def normalize(table):
     """旧枢轴烘焙 +2（仅当表命中旧补偿哈希）；返回 (新表, 是否规范化)。"""
     h = table_sha(table)
@@ -83,12 +125,18 @@ def main(argv=None):
     base_table, normalized = normalize(base["attachments"])
     merged = dict(base_table)
     clashes = []
+    aa_tolerated = []
     for k, v in add["attachments"].items():
         if k not in merged:
             merged[k] = v
             continue
         if content(merged[k]) != content(v):
+            if _aa_within_tolerance(merged[k], v, args.base, args.add):
+                aa_tolerated.append(k)  # 抗锯齿偏差；保留 base 版本
+                continue
             clashes.append((k, v))
+    if aa_tolerated:
+        print(f"AA-tolerated (base version kept): {aa_tolerated}")
     if clashes:
         for k, v in clashes:
             print("CLASH", k)
