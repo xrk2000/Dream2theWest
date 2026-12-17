@@ -60,8 +60,8 @@ def main(argv=None):
     args = ap.parse_args(argv)
     export_json = args.export if args.export.is_file() else args.export / "hero_actions.json"
     actions = args.actions.split(",")
-    all_actions, _ = load_actions(
-        Path(__file__).parent / "reference_config.json", actions)
+    config = Path(read(args.audit/"audit.json")["config"])
+    all_actions, _ = load_actions(config, actions)
     data, problems = check_export(export_json, all_actions)
     if problems:
         for p in problems:
@@ -78,6 +78,8 @@ def main(argv=None):
     review_path = args.audit / "visual-review.json"
     review_sha = None
     if review_path.is_file():
+        from review_evidence import verify
+        verify(args.audit)
         review = read(review_path)
         if (review["audit_sha256"] != sha(audit_json) or not review["reason"].strip()
                 or sha(args.audit / review["contact"]) != review["contact_sha256"]):
@@ -103,7 +105,7 @@ def main(argv=None):
     for name in actions:
         ok = name in accepted or reviewed and any(k[0] == name for k in reviewed)
         try:
-            validate_rows(rows, [name], reviewed)
+            validate_rows(rows, [name], reviewed, config)
         except ValueError as e:
             rejected[name] = f"checkpoints: {e}"
             continue

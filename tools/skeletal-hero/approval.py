@@ -6,7 +6,7 @@ paths remain as defaults so archived P4 commands keep working).
 """
 import json
 from pathlib import Path
-from reference import ROOT, MASTER, load_actions, sha, source_hashes
+from reference import ROOT, MASTER, load_actions, sha, source_hashes, config_hashes
 
 JOBS = ROOT.parent/"spine-animation-stash/jobs"
 CANDIDATE = JOBS/"hero-runtime-p4-20261213-04/candidate/hero_candidates.json"
@@ -43,7 +43,7 @@ def fingerprints(actions, export, candidate, ref, config=CONFIG):
     指纹面 = 可信输入（代码/母带/输入表/导出/附件/参考）；派生产物（候选、
     rows、复核）不入指纹——其完整性由 require 的 results_sha256 / 复核绑定 /
     export_sha256 各自强制，且 audit 与 require 两处口径必须一致。"""
-    all_actions, _ = load_actions(config, actions)
+    all_actions, cfg = load_actions(config, actions)
     data = read(export)
     if data["schema"] != 1 or data["master"]["sha256"] != sha(MASTER):
         raise ValueError("Invalid export")
@@ -76,11 +76,16 @@ def fingerprints(actions, export, candidate, ref, config=CONFIG):
     index = read(ref/"index.json")
     if index["source"] != source_hashes() or index["master"] != sha(MASTER):
         raise ValueError("Regenerate master references")
-    return {str(p.resolve()):sha(p) for p in paths}
+    hashes = config_hashes(cfg, actions)
+    if any(index.get("config_hashes", {}).get(k) != v for k,v in hashes.items()):
+        raise ValueError("Stale reference configuration")
+    result = {str(p.resolve()):sha(p) for p in paths}
+    result.update({"config/"+k:v for k,v in hashes.items()})
+    return result
 
 
-def validate_rows(rows, actions, reviewed=()):
-    pending = set(expected(actions))
+def validate_rows(rows, actions, reviewed=(), config=CONFIG):
+    pending = set(expected(actions, config))
     for row in rows:
         k = tuple(row["key"])
         if k[0] not in actions:
@@ -109,6 +114,8 @@ def require(report, actions, export=EXPORT, candidate=CANDIDATE):
     accepted = set(doc["accepted"])
     review_path = report.with_name("visual-review.json")
     if not set(actions) <= accepted and review_path.is_file():
+        from review_evidence import verify
+        verify(report.parent)
         review = read(review_path)
         if (review["audit_sha256"] != sha(report) or not review["reason"].strip()
                 or sha(review_path.parent/review["contact"]) != review["contact_sha256"]):
@@ -117,14 +124,15 @@ def require(report, actions, export=EXPORT, candidate=CANDIDATE):
         accepted.update(k[0] for k in reviewed)
     if not set(actions) <= accepted:
         raise ValueError("Requested actions not approved")
-    current = fingerprints(actions, export, candidate, Path(doc["reference"]))
+    config = Path(doc.get("config", CONFIG))
+    current = fingerprints(actions, export, candidate, Path(doc["reference"]), config)
     if any(doc["inputs"].get(k) != v for k, v in current.items()):
         raise ValueError("Inputs changed since audit")
     results = report.with_name("rows.json")
     if sha(results) != doc["results_sha256"]:
         raise ValueError("Changed audit rows")
     rows = read(results)
-    validate_rows(rows, actions, reviewed)
+    validate_rows(rows, actions, reviewed, config)
     if reviewed and reviewed != {tuple(r["key"]) for r in rows if r["errors"] == ["review_over32"]}:
         raise ValueError("Visual review keys do not match")
     return sha(review_path) if reviewed else sha(report)

@@ -39,6 +39,17 @@ def load_actions(config_path=DEFAULT_CONFIG, wanted=None):
     return actions, cfg
 
 
+def config_hashes(cfg, actions):
+    if {a.split("/")[0] for a in actions} != {"wukong"}:
+        raise ValueError("Only single-hero Wukong audits are supported")
+    shared = {k:v for k,v in cfg.items() if k != "heroes"}
+    hero = cfg["heroes"]["wukong"]
+    common = {k:v for k,v in hero.items() if k != "actions"}
+    return {a:hashlib.sha256(json.dumps(
+        [shared, common, a, hero["actions"][a.split("/")[1]]],
+        sort_keys=True, separators=(",",":")).encode()).hexdigest() for a in actions}
+
+
 def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -112,7 +123,7 @@ def generate(out, config_path=DEFAULT_CONFIG, wanted=None):
         row.update(sid=sid,seq=seq)
     files = {p.relative_to(out).as_posix():sha(p) for p in (out/"render").rglob("*.png")}
     data = dict(master=sha(MASTER), source=source_hashes(), rows=rows, files=files,
-                config=str(Path(config_path).resolve()))
+                config=str(Path(config_path).resolve()), config_hashes=config_hashes(cfg, actions))
     (out/"index.json").write_text(json.dumps(data),encoding="utf8")
     print(len(rows),len(files))
 

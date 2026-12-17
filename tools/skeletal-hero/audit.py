@@ -33,7 +33,15 @@ def rule_appearances(hero="wukong"):
     return cloth, weapon
 
 
-def source_order(nodes, c, w):
+def transparent_leaf(movie, node):
+    # Role_v7 DefineShape3: one transparent solid RGBA fill, no strokes.
+    # Pin the complete shape and check each instance independently.
+    return (not node.item.color and not node.item.filters and
+            movie.defs[node.item.symbol] == (32, bytes.fromhex(
+                "cc005fa60b50b1ea00010099990000001015616a167a5ea37299d30b1b8b4000")))
+
+
+def source_order(nodes, c, w, movie):
     for node in nodes:
         sid = node.item.symbol
         if sid in PARTS:
@@ -44,9 +52,10 @@ def source_order(nodes, c, w):
             if w == 8:
                 yield from sparks(node.children)
         elif node.frame is None:
-            yield f"body/{sid}"
+            if not transparent_leaf(movie, node):
+                yield f"body/{sid}"
         else:
-            yield from source_order(node.children,c,w)
+            yield from source_order(node.children,c,w,movie)
 
 
 def sparks(nodes):
@@ -119,22 +128,13 @@ def inspect(ref, registry, actions, cfg, all_actions):
         count,_,_,fx,fy = all_actions[name]
         body, = [o for o in outer.frames[outer.labels[name.split("/")[1]]-1] if o.name=="body"]
         entry = registry.get(name)
-        # 母带层序含 0×0 空体部件（如 hit1 body/204）；运行时 sample 按既定契约
-        # 跳过空帧（test_wait_layer_counts 钉住「空帧跳过」）。层序比对前从母带
-        # expected 侧剔除导出中为空（size [0,0] 或 png None）的 body 叶，使两侧
-        # 口径对齐。仅剔除空件；非空叶缺失仍如实报 layers。
-        empty_body = {k.split("/")[1] for k, m in entry.attach.items()
-                      if k.startswith("body/")
-                      and (m.get("size") == [0, 0] or m.get("png") is None)}
         track = Track(ref,r["sid"],r["seq"])
         for f,num in enumerate(r["seq"],1):
             # 母带空帧（hit10 f3-70：身体 clip 本来就空）无渲染 still，
             # seq 记 None → 参考侧合成空白画布，与运行时空绘制比对。
             src = pg.image.load(str(track.paths[num])) if num is not None else None
             tree = pose(movie,body.symbol,f,f-1,c,w,[])
-            order = [o for o in source_order(tree,c,w)
-                     if not (o.startswith("body/")
-                             and o.split("/")[1] in empty_body)]
+            order = list(source_order(tree,c,w,movie))
             got = [actual(l) for l in entry.sample(f,c,w)[1]]
             for side in (1,-1):
                 ref_canvas,drawn = blank(),blank()
@@ -223,13 +223,13 @@ def run(ref,out,actions=None,export=None,candidate=None,config=DEFAULT_CONFIG):
     accepted = []
     for name in actions:
         try:
-            validate_rows(rows,[name])
+            validate_rows(rows,[name],config=config)
             accepted.append(name)
         except ValueError as e:
             print(e)
     report = dict(schema=1,accepted=accepted,reference=str(ref),inputs=inputs,
                   results_sha256=sha(results),count=len(rows),
-                  actions=actions,
+                  actions=actions,config=str(Path(config).resolve()),
                   errors=Counter(e for r in rows for e in r["errors"]))
     (out/"audit.json").write_text(json.dumps(report,indent=2),encoding="utf8")
     print(len(rows),accepted,report["errors"])
