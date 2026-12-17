@@ -298,16 +298,67 @@ class HeroExportFxTest(unittest.TestCase):
             self.skipTest("master SWF not available")
         _m, plan = scene.discover("wukong/hit3", swf=master)
         movie = Movie(master.read_bytes())
-        bindings, art_nodes, bare_nodes = export_action(
+        bindings, art_nodes, bare_nodes, bake_frames = export_action(
             movie, "hit3", plan["sprite"], 11, scene.root_matrix(plan),
             allow_shear=True)
         self.assertEqual(len(bindings), 11)
         self.assertEqual(len(bare_nodes), 11)  # 5 个火焰帧 art + 245 的 6 个逐帧变体
+        # hit3 每帧含静态衣/武/叶子（非 FX-only）→ 不触发画布烘焙。
+        self.assertEqual(bake_frames, {})
         for key, nodes in bare_nodes.items():
             self.assertIn(key, art_nodes)
             baked = art_nodes[key][2][0].item
             self.assertTrue(baked.filters or baked.color or baked.blend
                             or baked.opaque)
+
+    def test_hit7_canvas_bake_candidates(self):
+        # 真实母带：hit7 f3–f9 顶层仅动画 clip（338/205）→ 结构烘焙候选；
+        # f1/f2/f10–12 含 cloth/weapon 容器（top_animated_only=False）不是
+        # 候选。主流程 out_of_canvas ∧ far_from_identity 双门再剔除 f9（单位
+        # 尺度不溢出画布）留 f3–8（端到端证据：批报告 §11，审计 f3–8 全
+        # 576 行 over32=0）。
+        from tools.swf_rig.movie import Movie
+        from tools.swf_rig import scene
+        from tools.swf_rig.hero_export import export_action
+        master = REPO.parent / "zmxy1_swf/母带/角色/已还原/Role_v7.swf"
+        if not master.is_file():
+            self.skipTest("master SWF not available")
+        _m, plan = scene.discover("wukong/hit7", swf=master)
+        movie = Movie(master.read_bytes())
+        bindings, art_nodes, bare_nodes, bake_frames = export_action(
+            movie, "hit7", plan["sprite"], 12, scene.root_matrix(plan))
+        self.assertEqual(sorted(bake_frames), [3, 4, 5, 6, 7, 8, 9])
+        # 双门输入区分：f3 首 entry 放置矩阵极端拉伸（4.6/0.782），f9 单位
+        # 尺度 → far_from_identity/out_of_canvas 只放行 f3–8。
+        w3 = bindings[2]["entries"][0]["world"]
+        w9 = bindings[8]["entries"][0]["world"]
+        self.assertAlmostEqual(w3[0], 4.6, places=3)
+        self.assertAlmostEqual(w3[3], 0.782, places=3)
+        self.assertEqual(w9[0], 1.0)
+        self.assertEqual(w9[3], 1.0)
+
+    def test_hit10_empty_frames_negative_case(self):
+        # 真实母带：hit10 身体 clip f3-70 真值空帧（战斗语义全在引擎事件），
+        # f1/f2 顶层含 cloth 容器（非 FX-only）→ 无画布烘焙候选；
+        # 70 行中仅 f1/f2 有 entries（审计空帧负例口径的事实基础，
+        # 见 jobs/hero-p5-wukong-hit10-20261217-01/NOTES.md）。
+        from tools.swf_rig.movie import Movie
+        from tools.swf_rig import scene
+        from tools.swf_rig.hero_export import export_action
+        master = REPO.parent / "zmxy1_swf/母带/角色/已还原/Role_v7.swf"
+        if not master.is_file():
+            self.skipTest("master SWF not available")
+        _m, plan = scene.discover("wukong/hit10", swf=master)
+        movie = Movie(master.read_bytes())
+        bindings, art_nodes, bare_nodes, bake_frames = export_action(
+            movie, "hit10", plan["sprite"], 70, scene.root_matrix(plan),
+            allow_shear=True)
+        self.assertEqual(bake_frames, {})
+        with_entries = [i + 1 for i, fd in enumerate(bindings) if fd["entries"]]
+        self.assertEqual(with_entries, [1, 2])
+        shears = [e["shear"] for fd in bindings for e in fd["entries"]
+                  if "shear" in e]
+        self.assertEqual(shears, [0.0581, 0.0581])
 
 
 if __name__ == "__main__":

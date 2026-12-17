@@ -147,6 +147,7 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
     折叠时把其 effect 烘焙进唯一静态子附件（_leaf effect），与母带 filter
     渲染一致；嵌套或多子滤镜 clip fail-closed。"""
     bindings, art_nodes, bare_nodes = [], {}, {}
+    bake_frames = {}
     for f in range(1, frames_n + 1):
         bare = resolve(movie, sprite, f, {})
         found = containers(bare)
@@ -160,6 +161,12 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
         nodes = resolve(movie, sprite, f, clocks)
         entries = []
         internals = {}
+        # FX-only 帧检测：body 只由动画 clip 组成（顶层无静态衣/武/叶子）。
+        # 此类帧的拉伸附件由运行时数学缩放重放时与母带矢量栅格化发散
+        # （hit7 烈焰闪 f3-8 实证：master=旧版逐像素一致 0.48%，运行时
+        # 数学缩放偏差 36%），导出侧按参考同路径画布烘焙交付（见 main
+        # 的 render_bake）。
+        top_animated_only = True
 
         def add_art(art_key, leaf, role, path, sym, inner=None, local=None):
             art_nodes.setdefault(art_key, (action, f"frame{f}", leaf["nodes"], sym))
@@ -170,13 +177,16 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
                                 local=mround(local) if local is not None else None,
                                 vis=True, art=art_key))
 
-        def walk(tree, parent, path="", effect=None):
+        def walk(tree, parent, path="", effect=None, top=True):
+            nonlocal top_animated_only
             for nd in tree:
                 obj = nd.item
                 key = f"{path}/{obj.depth}" if path else str(obj.depth)
                 world = parent @ obj.matrix
                 kind = found.get(key)
                 if kind and kind[0] == "cloth":
+                    if top:
+                        top_animated_only = False
                     shear = check_matrix(world, f"{action} f{f} {key}",
                                          allow_shear=allow_shear)
                     entry = dict(path=key, symbol=obj.symbol, role="cloth",
@@ -186,6 +196,8 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
                         entry["shear"] = round(shear, 4)
                     entries.append(entry)
                 elif kind and kind[0] == "weapon":
+                    if top:
+                        top_animated_only = False
                     check_matrix(world, f"{action} f{f} {key}")
                     entries.append(dict(path=key, symbol=obj.symbol, role="weapon",
                                         world=mround(world),
@@ -201,6 +213,8 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
                 elif obj.symbol in CLOTH_SYMBOLS or obj.symbol == WEAPON_SYMBOL:
                     raise AssertionError(f"Unregistered container {obj.symbol} at {key}")
                 elif nd.frame is None:
+                    if top:
+                        top_animated_only = False
                     check(not obj.mask, f"Mask unsupported at {key}")
                     check_matrix(world, f"{action} f{f} {key}")
                     leaf = _leaf(nd, world, effect)
@@ -220,10 +234,14 @@ def export_action(movie, action, sprite, frames_n, root, allow_shear=False):
                         child_effect = (obj.filters, obj.color, obj.blend, obj.opaque)
                     else:
                         child_effect = effect
-                    walk(nd.children, world, key, child_effect)
+                    walk(nd.children, world, key, child_effect, top=False)
         walk(nodes, root)
         bindings.append(dict(frame=f, entries=entries, internals=internals))
-    return bindings, art_nodes, bare_nodes
+        if top_animated_only and internals:
+            # 画布空间 pose（世界矩阵已组合）；多动画 clip 时全帧一并烘焙。
+            bake_frames[f] = tuple(replace(n, item=replace(
+                n.item, matrix=root @ n.item.matrix)) for n in nodes)
+    return bindings, art_nodes, bare_nodes, bake_frames
 
 
 def _placeholder(symbol, name):
@@ -347,6 +365,71 @@ def render_art(movie, out, art_nodes, bare_nodes=None):
     return result
 
 
+def render_bake(movie, out, bake_items, canvas):
+    """FX-only 帧画布烘焙：经 compiler.track（与母带参考完全同路径）逐帧
+    渲染画布空间 pose，裁内容、末帧登记标记定枢轴。bake_items: {key:
+    (action, where, nodes, sym)}，nodes = 世界矩阵已组合（root @ 节点矩阵，
+    即母带渲染空间）的顶层 pose。返回 {key: {png,size,pivot,sha256}}；
+    pivot = 烘焙空间 (0,0)，绑定 world 恒为恒等平移（见 main）。"""
+    import pygame
+    import numpy as np
+    compiler = render.Compiler(movie)
+    keys = sorted(bake_items)
+    poses = [bake_items[k][2] for k in keys]
+    compiler.track(poses)
+    swf, tracks = compiler.finish(canvas, 24.0)
+    bdir = out / "bake_render"
+    bdir.mkdir(parents=True, exist_ok=True)
+    (bdir / "poses.swf").write_bytes(swf)
+    track_sid, sequence = next(iter(tracks.items()))
+    render.export(bdir, {track_sid: sequence})
+    attach_dir = out / "attachments"
+    attach_dir.mkdir(exist_ok=True)
+
+    def load(idx):
+        path = bdir / "render" / f"DefineSprite_{track_sid}" / f"{idx}.png"
+        check(path.is_file(), f"ffdec missing bake frame {path}")
+        image = pygame.image.load(str(path))
+        return image, np.frombuffer(
+            pygame.image.tobytes(image, "RGBA"), dtype=np.uint8).reshape(
+                image.get_height(), image.get_width(), 4)
+
+    # track 帧号 = 唯一 still 序号（dedup：同姿态帧共用一帧，hit7 f3-8
+    # 即 6 帧并 1）；marker 在末帧（compiler.track 口径，同母带参考
+    # Track）：origin 全轨共享。marker 位于身份位（非 render_art 的
+    # (-1000,-1000)），故 origin = 标记中心画布坐标 = 烘焙空间 (0,0)
+    # 的画布位置，不适用 MARK_OFFSET 修正。
+    _mimg, marr = load(max(sequence) + 1)
+    mr, mg, mb, ma = MAGENTA
+    magenta = ((marr[:, :, 0] == mr) & (marr[:, :, 1] == mg)
+               & (marr[:, :, 2] == mb) & (marr[:, :, 3] == ma))
+    my, mx = np.nonzero(magenta)
+    check(len(mx) == 64 and int(mx.max() - mx.min()) == 7
+          and int(my.max() - my.min()) == 7,
+          "bake track: missing or ambiguous registration marker")
+    origin = (int(mx.min()) + 4, int(my.min()) + 4)
+    result = {}
+    for index, key in enumerate(keys, 1):
+        image, arr = load(sequence[index - 1])
+        content = arr[:, :, 3] > 0
+        if content.any():
+            ys, xs = np.nonzero(content)
+            x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+            surface = image.subsurface((x0, y0, x1 - x0 + 1, y1 - y0 + 1)).copy()
+            pivot = (origin[0] - x0, origin[1] - y0)
+        else:
+            result[key] = dict(png=None, size=[0, 0],
+                               pivot=[PIVOT_BASE, PIVOT_BASE],
+                               sha256=hashlib.sha256(b"").hexdigest())
+            continue
+        target = attach_dir / f"{key.replace('/', '_')}.png"
+        pygame.image.save(surface, str(target))
+        result[key] = dict(png=target.name, size=list(surface.get_size()),
+                           pivot=[int(pivot[0]), int(pivot[1])],
+                           sha256=hashlib.sha256(target.read_bytes()).hexdigest())
+    return result
+
+
 def validate(export, base, check_files=True):
     """导出完整性校验：附件存在、键被引用（静态绑定或外观参数化）、
     内部帧在界内、覆盖可解析。cloth/<part>/<1-6> 与 weapon/<1-7> 由运行时
@@ -408,6 +491,12 @@ def main(argv=None):
                     help="逗号分隔动作名单：这些动作的衣(cloth)容器剪切矩阵放行"
                          "（如 hit3）；剪切量记入绑定 entry.shear，运行时按既定"
                          "契约丢弃（与旧纸娃娃同口径）。默认空=全部拒绝剪切。")
+    ap.add_argument("--canvas-bake", default="",
+                    help="逗号分隔动作名单：这些动作的 FX-only 帧（拉伸内容"
+                         "溢出声明画布且放置矩阵远离单位缩放）按参考同路径"
+                         "（compiler.track 画布空间）烘焙为单一画布锚定附件"
+                         "（hit7 烈焰闪 f3-8 实证；E3：烘焙=母带逐像素一致 "
+                         "over32=0）。默认空=不烘焙。")
     ap.add_argument("--no-art", action="store_true", help="仅结构绑定，不渲染附件图")
     ap.add_argument("--inject", choices=["unknown_art", "frame_oob", "missing_override"],
                     help="故障注入：校验必须报错")
@@ -433,6 +522,9 @@ def main(argv=None):
     all_bare = {}
     shear_ok = {a.strip().removeprefix("wukong/")
                 for a in args.allow_shear.split(",") if a.strip()}
+    bake_ok = {a.strip().removeprefix("wukong/")
+               for a in args.canvas_bake.split(",") if a.strip()}
+    all_bake = {}
     for action in args.actions.split(","):
         action = action.strip()
         info = scene.clip_info(f"wukong/{action}")
@@ -440,10 +532,13 @@ def main(argv=None):
         sprite = plan["sprite"]
         root = scene.root_matrix(plan)
         frames_n = info.get("logical_frames", len(info["frames"]))
-        bindings, art_nodes, bare = export_action(movie, action, sprite, frames_n,
-                                                  root, allow_shear=action in shear_ok)
+        bindings, art_nodes, bare, bake_frames = export_action(
+            movie, action, sprite, frames_n, root,
+            allow_shear=action in shear_ok)
         all_art.update(art_nodes)
         all_bare.update(bare)
+        if bake_frames and action in bake_ok:
+            all_bake[f"wukong/{action}"] = (bake_frames, root)
         if not args.no_art:
             all_art.update(appearance_art_nodes(movie, action))
         export["actions"][f"wukong/{action}"] = dict(
@@ -484,6 +579,121 @@ def main(argv=None):
     if not args.no_art:
         for key, meta in render_art(movie, out, all_art, all_bare).items():
             export["attachments"][key].update(meta)
+    # FX-only 帧画布烘焙：顶层只由动画 clip 组成的帧，运行时以「附件图 ×
+    # 放置矩阵」数学缩放重放拉伸内容时与母带矢量栅格化发散（hit7 烈焰闪
+    # f3-8 实证：master=旧版逐像素一致 0.48%，运行时数学缩放偏差 36%；
+    # E3 实证：参考同路径 compiler.track 画布空间 pose = 母带逐像素一致
+    # over32=0）。此处按参考同路径烘焙为单一画布锚定附件，运行时零改动。
+    # 触发双门：①拉伸附件包围盒溢出声明画布 ②放置矩阵远离单位缩放
+    # （|偏差|>0.05——极端缩放嵌套栅格化发散的判别特征；hit9 风火环
+    # 单位缩放无发散不触发）。
+    # 几何：pose 已含完整 root 组合（root @ 节点矩阵），烘焙图即母带渲染
+    # 空间（审计以 feet 绝对锚定，Track 空间 (0,0) ≡ 运行时 master
+    # (0,0)）；登记标记末帧实测 pivot = 烘焙空间 (0,0)，故绑定 world 恒为
+    # 恒等平移，与 root 形态无关。
+    for aname, (bfs, _aroot) in sorted(all_bake.items()):
+        if not bfs:
+            continue
+        act = export["actions"][aname]
+        cw, ch = act["canvas"]
+        overflow = {}
+        for f, nodes in sorted(bfs.items()):
+            frame = act["frames_data"][f - 1]
+            out_of_canvas = False
+            far_from_identity = False
+            for entry in frame["entries"]:
+                ea, eb, ec, ed, ex, ey = entry["world"]
+                if (abs(ea - 1) > 0.05 or abs(ed - 1) > 0.05
+                        or abs(eb) > 0.05 or abs(ec) > 0.05):
+                    far_from_identity = True
+                meta = export["attachments"].get(entry.get("art") or "")
+                if not meta:
+                    continue
+                # 溢出检测用**显示图**（meta 本体，含色变烘焙 padding）；
+                # meta["bare"] 只是 game_feet 的注册口径，不代表渲染范围。
+                use = meta
+                if use.get("size") in (None, [0, 0]):
+                    continue
+                bw, bh = use["size"]
+                bpx, bpy = use["pivot"]
+                for lx, ly in ((-bpx, -bpy), (bw - bpx, -bpy),
+                               (-bpx, bh - bpy), (bw - bpx, bh - bpy)):
+                    wx, wy = ea * lx + ec * ly + ex, eb * lx + ed * ly + ey
+                    if wx < 0 or wy < 0 or wx > cw or wy > ch:
+                        out_of_canvas = True
+                        break
+                if out_of_canvas:
+                    break
+            if out_of_canvas and far_from_identity:
+                overflow[f] = nodes
+        if not overflow:
+            continue
+        # 键命名空间：帧内唯一非空叶符号——审计层序比对母带叶集合与运行时
+        # 绘制层集合（actual() 取 art 键前两段），画布烘焙单层只能映射回该
+        # 符号；空叶（size [0,0]）被审计 empty_body 排除，不参与。多符号帧
+        # 无法用单层表示，fail-closed 拒绝。
+        leaf_syms = set()
+        for f in overflow:
+            for entry in act["frames_data"][f - 1]["entries"]:
+                meta = export["attachments"].get(entry.get("art") or "")
+                if meta and meta.get("size") not in (None, [0, 0]):
+                    leaf_syms.add(entry["symbol"])
+        check(len(leaf_syms) == 1,
+              f"canvas bake needs exactly one non-empty leaf symbol at {aname}: "
+              f"{sorted(leaf_syms)}")
+        sym = leaf_syms.pop()
+        bake_items = {}
+        for f in sorted(overflow):
+            bake_items[f"body/{sym}/bake/{f}"] = (aname, f"frame{f}",
+                                                  overflow[f], sym)
+        for key, meta in render_bake(movie, out, bake_items, act["canvas"]).items():
+            export["attachments"][key] = dict(source=f"{aname}:canvas-bake",
+                                              symbol=sym)
+            export["attachments"][key].update(meta)
+        # 同姿态去重：hit7 f3-8 在母带参考 seq 并帧为同一 still（still()
+        # 按 payload 去重，6 帧指向同一渲染帧）——保留最小帧号键为规范键，
+        # 其余帧改指规范键，删除重复附件条目与文件。
+        groups = {}
+        for key in sorted(bake_items):
+            meta = export["attachments"][key]
+            if meta.get("png") is not None:
+                groups.setdefault(meta["sha256"], []).append(key)
+        canonical = {}
+        for keys in groups.values():
+            for k in keys[1:]:
+                canonical[k] = keys[0]
+        for key in canonical:
+            png = export["attachments"].pop(key).get("png")
+            if png:
+                (out / "attachments" / png).unlink(missing_ok=True)
+        for f in sorted(overflow):
+            frame = act["frames_data"][f - 1]
+            frame["entries"] = [dict(
+                path="1", symbol=sym, role="body",
+                world=[1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                vis=True,
+                art=canonical.get(f"body/{sym}/bake/{f}",
+                                  f"body/{sym}/bake/{f}"))]
+            frame["internals"] = {}
+    # 烘焙替换后的孤儿清理：不再被任何绑定引用、非衣/武参数化键、无覆盖
+    # 引用的附件（如 hit7 f3-8 烘焙前的 body/337 拉伸色变附件——f9 用另一
+    # 色变叶，烘焙后无任何引用）。衣/武参数化键由运行时按外观解析，恒保留。
+    import re as _re
+    _param = _re.compile(r"^cloth/(cloth[1-4])/([1-6])$|^weapon/([1-7])$")
+    _seen = set()
+    for _act in export["actions"].values():
+        for _frame in _act["frames_data"]:
+            for _entry in _frame["entries"]:
+                if _entry.get("art"):
+                    _seen.add(_entry["art"])
+    for _ov in export["overrides"]:
+        _seen.update(_ov.get("art", []))
+    for _key in list(export["attachments"]):
+        if _key in _seen or _param.match(_key):
+            continue
+        _png = export["attachments"].pop(_key).get("png")
+        if _png:
+            (out / "attachments" / _png).unlink(missing_ok=True)
     # P1D.2 游戏注册点：旧 clip 的 anchor 是「身体脚中心」约定（wait anchor
     # (40.5,135.2) ≈ 旧版裸身 PNG 内容中心 (39.5,139)）。英雄路径把 master 空间
     # 身体脚中心放到 (sx, sy)；game_feet = 第 1 帧 body 层世界包围盒的

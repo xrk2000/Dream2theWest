@@ -160,14 +160,20 @@ class Assets:
     # decompose 丢弃与旧纸娃娃同口径，门见 jobs/hero-p5-wukong-hit3-20261215-06）。
     # P5.5/P5.6 追加 hit4–hit6/hit8/hit9（技能批；门证据见
     # jobs/hero-p5-wukong-hit4-20261216-01 与 hero-p5-wukong-hit7-20261216-02
-    # ——后者承载本批全部证据）。hit7 经用户确认缓做：母带参考渲染 vs 运行时
-    # 渲染的火焰帧分歧未解（render.py 无界 sprite 界限问题，见 P5.6 报告 §4/§8），
-    # 17 动作余 hit7/hit10 未提名。
+    # ——后者承载本批全部证据）。P5.7 追加 hit7（烈焰闪）：FX-only 拉伸帧
+    # （f3-8，顶层仅动画 clip、放置矩阵远离单位缩放）由运行时数学缩放重放时
+    # 与母带矢量栅格化发散，导出侧按参考同路径（compiler.track 画布空间）
+    # 烘焙为画布锚定附件修复，运行时零改动；审计 f3-8 全 576 行 over32=0
+    # （门证据同 hero-p5-wukong-hit7-20261216-02）。P5.8 追加 hit10（火魔斩）：
+    # 母带身体 clip f3-70 真值空帧（战斗语义全在引擎事件：hit10_grab/Flush
+    # 弹体/hit_land），审计空帧负例口径落地（audit 双侧空不报错）；
+    # 门证据见 jobs/hero-p5-wukong-hit10-20261217-01。17 动作全提名。
     HERO_ACTIONS = ("wukong/wait", "wukong/jump2", "wukong/hurt",
                     "wukong/walk", "wukong/run", "wukong/jump1",
                     "wukong/jump3", "wukong/hit1", "wukong/hit2",
                     "wukong/hit3", "wukong/hit4", "wukong/hit5",
-                    "wukong/hit6", "wukong/hit8", "wukong/hit9")
+                    "wukong/hit6", "wukong/hit7", "wukong/hit8",
+                    "wukong/hit9", "wukong/hit10")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。

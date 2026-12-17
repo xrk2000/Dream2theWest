@@ -76,7 +76,11 @@ def compare(key, ref, drawn, order, got):
     errors = []
     if order != got:
         errors.append("layers")
-    if not drawn.get_bounding_rect() or not ref.get_bounding_rect():
+    # 单侧空 = 真缺陷（母带有内容运行时没画，或反向），fail-closed；
+    # 双侧空 = 真负例（hit10 f3-70 母带身体 clip 本来就空），如实通过。
+    ref_empty = not ref.get_bounding_rect()
+    drawn_empty = not drawn.get_bounding_rect()
+    if ref_empty != drawn_empty:
         errors.append("empty")
     a,b = pixels(ref),pixels(drawn)
     delta = np.abs(a.astype(np.int16)-b).max(axis=1)
@@ -124,19 +128,22 @@ def inspect(ref, registry, actions, cfg, all_actions):
                       and (m.get("size") == [0, 0] or m.get("png") is None)}
         track = Track(ref,r["sid"],r["seq"])
         for f,num in enumerate(r["seq"],1):
-            src = pg.image.load(str(track.paths[num]))
+            # 母带空帧（hit10 f3-70：身体 clip 本来就空）无渲染 still，
+            # seq 记 None → 参考侧合成空白画布，与运行时空绘制比对。
+            src = pg.image.load(str(track.paths[num])) if num is not None else None
             tree = pose(movie,body.symbol,f,f-1,c,w,[])
             order = [o for o in source_order(tree,c,w)
                      if not (o.startswith("body/")
                              and o.split("/")[1] in empty_body)]
             got = [actual(l) for l in entry.sample(f,c,w)[1]]
             for side in (1,-1):
-                image = src if side==1 else pg.transform.flip(src,True,False)
-                x = track.origin[0]+fx
-                if side==-1:
-                    x = src.get_width()-x
                 ref_canvas,drawn = blank(),blank()
-                ref_canvas.blit(image,(round(120-x),round(190-track.origin[1]-fy)))
+                if src is not None:
+                    image = src if side==1 else pg.transform.flip(src,True,False)
+                    x = track.origin[0]+fx
+                    if side==-1:
+                        x = src.get_width()-x
+                    ref_canvas.blit(image,(round(120-x),round(190-track.origin[1]-fy)))
                 registry.draw(name,f,c,w,drawn,120,190,side)
                 key = (name,c,w,f,side,"battle")
                 result = compare(key,ref_canvas,drawn,order,got)
