@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import random
 import sys
 from pathlib import Path
 
@@ -39,11 +40,31 @@ def parse_args() -> argparse.Namespace:
                    help="record P0.6 fixed-input behavior scenarios to this JSON (headless, isolated saves)")
     p.add_argument("--perf-sample", type=Path,
                    help="write incremental perf JSON (frame dts, peak working set, hero cache) to this path")
+    p.add_argument("--seed", type=int, default=None,
+                   help="fix the RNG seed for deterministic perf runs")
+    p.add_argument("--perf-script", choices=("idle", "battle", "chain"), default=None,
+                   help="windowed scripted inputs: idle / battle demo / non-looping action chain")
+    p.add_argument("--perf-warmup", type=float, default=2.0,
+                   help="warmup seconds excluded from perf percentiles (default 2.0)")
+    p.add_argument("--perf-seconds", type=float, default=20.0,
+                   help="sampling seconds reported by --perf-sample (default 20.0)")
+    p.add_argument("--perf-stop-frames", type=int, default=0,
+                   help="windowed run exits cleanly after this many perf frames (0 = unlimited)")
+    p.add_argument("--perf-dress", type=Path, default=None,
+                   help="run the 48-combo backpack re-dress probe in-process and write a JSON report")
+    p.add_argument("--perf-resident", type=Path, default=None,
+                   help="P6.2: run the 4-phase residency profile (cold/idle loop/17-action traverse/re-dress) and write a JSON report")
+    p.add_argument("--max-cache", type=int, default=None,
+                   help="P6.2 probe: override per-action compose LRU capacity (default: MAX_CACHE=512 unchanged)")
+    p.add_argument("--guard-keep", action="store_true",
+                   help="P6.2: retain startup-guard compose results (P6.1 behavior; default drops them after validation)")
     return p.parse_args()
 
 
 def main() -> None:
     args = parse_args()
+    if args.seed is not None:
+        random.seed(args.seed)
     if args.check_equipment:
         # 隔离回归在无窗口、无音频环境运行；存档目录的临时隔离由
         # release_check.check_equipment 内部完成（patch save 模块本身）。
@@ -94,7 +115,11 @@ def run(args: argparse.Namespace) -> None:
                   loading_stats=args.loading_stats, skeletal_pilot_path=args.skeletal_pilot,
                   skeletal_monster_path=args.skeletal_monster,
                   skeletal_hero_path=args.skeletal_hero,
-                  perf_sample=args.perf_sample)
+                  perf_sample=args.perf_sample, perf_script=args.perf_script,
+                  perf_warmup=args.perf_warmup, perf_sample_s=args.perf_seconds,
+                  perf_stop_frames=args.perf_stop_frames,
+                  hero_cache_cap=args.max_cache,
+                  guard_nokeep=not args.guard_keep)
     if args.check_equipment:
         from game.release_check import check_equipment
 
@@ -106,6 +131,20 @@ def run(args: argparse.Namespace) -> None:
     elif args.headless:
         app.run_headless(args.seconds, args.screenshot, battle=args.battle, demo=args.demo)
     else:
+        if args.perf_dress:
+            from game.perf_dress import run as run_perf_dress
+
+            run_perf_dress(app, args.perf_dress)
+            return
+        if args.perf_resident:
+            from game.perf_resident import run as run_resident
+
+            run_resident(app, args.perf_resident)
+            return
+        if args.battle or args.perf_script in ("battle", "chain"):
+            # 窗口模式直入战斗（此前 --battle 仅 headless 生效；P6.1 窗口
+            # 测量要求两包同口径从战斗第一帧起测）。
+            app.start_battle()
         app.run()
 
 

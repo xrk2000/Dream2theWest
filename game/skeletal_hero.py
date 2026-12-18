@@ -21,6 +21,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import time
 from collections import OrderedDict
 from pathlib import Path
 
@@ -88,6 +89,10 @@ class HeroActionEntry:
         self.overrides = [ov for ov in export.get("overrides", [])
                           if ov.get("scope", {}).get("action") == name]
         self.cache = OrderedDict()
+        # P6.2 计量：缓存容量探针可按条目覆盖（默认仍 MAX_CACHE，行为不变）。
+        self.cache_cap = MAX_CACHE
+        self.stats = {"hits": 0, "misses": 0, "evictions": 0,
+                      "rebuild_ms": 0.0}
         self._surface_cache = {}
         self._bounds_min = [0.0, 0.0]
         self._bounds_max = [0.0, 0.0]
@@ -219,13 +224,19 @@ class HeroActionEntry:
                     report((self.base_dir / "attachments" / meta["png"]).stat().st_size)
 
     # ------------------------------------------------------------ 合成
-    def compose(self, frame, cloth, weapon, facing=1, bake=0):
-        """合成画布（缓存）。返回 (surface, anchor_in_canvas)；facing<0 整画布镜像。"""
+    def compose(self, frame, cloth, weapon, facing=1, bake=0, *, keep=True):
+        """合成画布（缓存）。返回 (surface, anchor_in_canvas)；facing<0 整画布镜像。
+
+        keep=False（P6.2 守卫探针用）：照常合成验证但不驻留缓存、不触发逐出。
+        """
         key = (frame, cloth, weapon, facing, bake, self.version)
         hit = self.cache.get(key)
         if hit is not None:
             self.cache.move_to_end(key)
+            self.stats["hits"] += 1
             return hit
+        self.stats["misses"] += 1
+        t0 = time.perf_counter()
         row_frame, layers = self.sample(frame, cloth, weapon)
         canvas_w, canvas_h = self.size
         ox, oy = self.ox0, self.oy0
@@ -244,9 +255,13 @@ class HeroActionEntry:
         # 锚点语义：返回 master 原点 (0,0) 在画布中的位置；游戏侧以其为
         # 精灵注册点对齐 (sx, sy)。P2 接线时再叠加玩家坐标换算。
         result = (surface, (ox, oy))
+        self.stats["rebuild_ms"] += (time.perf_counter() - t0) * 1000.0
+        if not keep:
+            return result
         self.cache[key] = result
-        while len(self.cache) > MAX_CACHE:
+        while len(self.cache) > self.cache_cap:
             self.cache.popitem(last=False)
+            self.stats["evictions"] += 1
         return result
 
     def snapshot(self, frame, cloth, weapon, facing=1, bake=0):

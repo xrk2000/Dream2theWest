@@ -39,16 +39,31 @@ class GameApp:
                  fullscreen: bool = False, show_loading: bool | None = None,
                  loading_stats: bool = False, skeletal_pilot_path=None,
                  skeletal_monster_path=None, skeletal_hero_path=None,
-                 perf_sample=None):
+                 perf_sample=None, perf_script=None, perf_warmup: float = 2.0,
+                 perf_sample_s: float = 20.0, perf_stop_frames: int = 0,
+                 hero_cache_cap: int | None = None,
+                 guard_nokeep: bool = True):
         self.headless = headless
         self.start_level = start_level
         self.level_id = level_id
         self.warp = warp
         self.perf_sample = perf_sample
+        # P6.1 窗口测量驱动：--perf-script 固定输入表（idle/battle/chain）、
+        # 预热帧数不计入 P95、采样时长与总帧数上限（到帧即干净退出）。
+        self.perf_script = perf_script
+        self.perf_stop_frames = perf_stop_frames
+        # P6.2 已采纳（用户拍板 20261218）：启动守卫照常全量合成 48 组合
+        # 验证缺件，但验证后不驻留缓存（缺件语义/撤回语义不变）。原
+        # P6.1 行为（守卫结果驻留）由 --guard-keep 选择性恢复。
+        self.guard_nokeep = guard_nokeep
+        self._perf_warmup_frames = int(max(0.0, perf_warmup) * FPS)
         self._perf = None
         if perf_sample is not None:
-            self._perf = {"start": time.perf_counter(), "dts": [],
-                          "peak_ws": 0, "frames": 0, "cache": 0}
+            self._perf = {"start": time.perf_counter(), "dts": [], "walls": [],
+                          "peak_ws": 0, "frames": 0, "cache": 0,
+                          "focus_lost": 0, "last_wall": None,
+                          "warmup_frames": self._perf_warmup_frames,
+                          "script": perf_script}
         pygame.init()
         flags = 0 if headless else pygame.SCALED
         if fullscreen:
@@ -116,7 +131,8 @@ class GameApp:
                 for cloth in range(1, 7):
                     for weapon in range(1, 9):
                         try:
-                            entry.compose(1, cloth, weapon)
+                            entry.compose(1, cloth, weapon,
+                                          keep=not self.guard_nokeep)
                         except Exception as exc:
                             self.hero_errors.append(
                                 {"entry": f"{name} f1 ({cloth},{weapon})",
@@ -124,6 +140,10 @@ class GameApp:
                             break
                     if self.hero_errors:
                         break
+            # P6.2 探针旗标：条目级缓存容量覆盖（默认 None = MAX_CACHE 不变）。
+            if hero_cache_cap:
+                for entry in hero_rig.entries.values():
+                    entry.cache_cap = int(hero_cache_cap)
             for item in self.hero_withdrawn:
                 print(f"[skeletal-hero] action withdrawn: "
                       f"{item['entry']}: {item['error']}", file=sys.stderr)
@@ -803,6 +823,40 @@ class GameApp:
         self.current_stage.draw(self.screen)
 
     # ------------------------------------------------------------------ 主循环
+    # P6.1 固定输入调度：--demo 混战表（与 run_headless 同一张）与
+    # --perf-script chain 非循环动作链（固定节奏 J 键 + 一次 K 跳跃）。
+    _CHAIN_J_TIMES = tuple(round(0.6 + 0.9 * k, 4) for k in range(10))
+    _CHAIN_K_TIME = 10.0
+
+    def _script_inputs(self, t: float, demo: bool = False):
+        """headless 与窗口两分支共用的固定输入表，保证两口径输入一致。
+
+        返回 (state, events)：state 为 512 键布尔表（同 run_headless 现状），
+        events 为注入的 KEYDOWN。非战斗场景不注入。
+        """
+        state = {k: False for k in range(512)}
+        events = []
+        if self.state != "battle":
+            return state, events
+        if demo:
+            state[pygame.K_d] = t > 0.2
+            if t >= self.demo_next_attack:
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
+                self.demo_next_attack += 1.05
+            if t >= self.demo_next_jump:
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_k))
+                self.demo_next_jump += 3.2
+            if 4.0 <= t <= 4.08:
+                state[pygame.K_w] = True
+                if abs(t - 4.0) < 1 / FPS:
+                    events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
+        elif self.perf_script == "chain":
+            if any(abs(t - jt) < 1 / (2 * FPS) for jt in self._CHAIN_J_TIMES):
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
+            if abs(t - self._CHAIN_K_TIME) < 1 / (2 * FPS):
+                events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_k))
+        return state, events
+
     def _perf_working_set(self):
         """当前进程工作集字节数（Windows psapi；其他平台返回 0）。"""
         if sys.platform != "win32":
@@ -836,15 +890,29 @@ class GameApp:
             return
         rig = getattr(self.assets, "skeletal_hero", None) if \
             hasattr(self, "assets") else None
-        cache = sum(len(e.cache) for e in rig.entries.values()) if rig else 0
-        p["cache"] = cache
-        dts = sorted(p["dts"])
+        stats = self._hero_cache_stats(rig)
+        p["cache"] = stats["cache_entries"]
+        # 预热帧不计入耗时统计（P6.1：预热 2s + 采样 20s 分界）。
+        w = min(p.get("warmup_frames", 0), len(p["dts"]))
+        dts = sorted(p["dts"][w:])
+        walls = sorted(p["walls"][w:])
         n = len(dts)
+        nw = len(walls)
         out = {"start": p["start"], "frames": p["frames"],
                "dt_median": dts[n // 2] if n else 0.0,
                "dt_p95": dts[int(n * 0.95) - 1] if n else 0.0,
                "dt_max": dts[-1] if n else 0.0,
-               "peak_working_set": p["peak_ws"], "hero_cache": cache}
+               "peak_working_set": p["peak_ws"], "hero_cache": stats["cache_entries"],
+               "wall_median": walls[nw // 2] if nw else 0.0,
+               "wall_p95": walls[int(nw * 0.95) - 1] if nw else 0.0,
+               "warmup_frames": w, "sample_frames": n,
+               "rig": rig is not None,
+               "scene": getattr(self, "state", ""),
+               "script": p.get("script"),
+               "focus_lost": p.get("focus_lost", 0),
+               "hero_errors": len(getattr(self, "hero_errors", []) or []),
+               "hero_withdrawn": len(getattr(self, "hero_withdrawn", []) or []),
+               **stats}
         # 输出目录由调用方任意指定，写前确保存在（--perf-sample 指向
         # 不存在的目录时曾在此逐帧崩溃）。
         self.perf_sample.parent.mkdir(parents=True, exist_ok=True)
@@ -852,11 +920,53 @@ class GameApp:
         tmp.write_text(json.dumps(out), encoding="utf8")
         os.replace(tmp, self.perf_sample)
 
+    @staticmethod
+    def _surf_bytes(surf) -> int:
+        try:
+            return surf.get_width() * surf.get_height() * surf.get_bytesize()
+        except Exception:
+            return 0
+
+    @staticmethod
+    def _hero_cache_stats(rig):
+        """英雄缓存内存口径（P6.1）：compose 缓存 + 部件面缓存的条目与字节。
+
+        P6.2 追加命中/未命中/淘汰/重建耗时计数（compose 内累计，热路径只
+        加法）。"""
+        entries = total = parts = part_total = 0
+        hits = misses = evictions = 0
+        rebuild_ms = 0.0
+        if rig is not None:
+            for e in rig.entries.values():
+                entries += len(e.cache)
+                for item in e.cache.values():
+                    total += GameApp._surf_bytes(item[0])
+                part_cache = getattr(e, "_surface_cache", None) or {}
+                parts += len(part_cache)
+                for s in part_cache.values():
+                    if s is not None:
+                        part_total += GameApp._surf_bytes(s)
+                st = getattr(e, "stats", None)
+                if st:
+                    hits += st.get("hits", 0)
+                    misses += st.get("misses", 0)
+                    evictions += st.get("evictions", 0)
+                    rebuild_ms += st.get("rebuild_ms", 0.0)
+        return {"cache_entries": entries, "cache_bytes": total,
+                "part_entries": parts, "part_bytes": part_total,
+                "cache_hits": hits, "cache_misses": misses,
+                "cache_evictions": evictions,
+                "cache_rebuild_ms": round(rebuild_ms, 3)}
+
     def _perf_tick(self, dt):
         p = self._perf
         if p is None:
             return
         p["dts"].append(dt)
+        now = time.perf_counter()
+        if p["last_wall"] is not None:
+            p["walls"].append(now - p["last_wall"])
+        p["last_wall"] = now
         p["frames"] += 1
         if p["frames"] % 12 == 0:
             ws = self._perf_working_set()
@@ -869,12 +979,28 @@ class GameApp:
         accumulator = 0.0
         step = 1.0 / FPS
         pending_events = []
+        frame_no = 0
+        focus_type = getattr(pygame, "WINDOWFOCUSLOST", None)
         try:
             while True:
                 frame_dt = min(self.clock.tick(FPS) / 1000.0, 0.10)
                 accumulator += frame_dt
-                pending_events.extend(pygame.event.get())
+                evs = pygame.event.get()
+                if self._perf is not None and focus_type is not None:
+                    self._perf["focus_lost"] += sum(
+                        1 for ev in evs if ev.type == focus_type)
+                sstate = None
+                if self.perf_script is not None:
+                    sstate, script_events = self._script_inputs(
+                        frame_no / FPS, demo=(self.perf_script == "battle"))
+                    pending_events.extend(script_events)
+                pending_events.extend(evs)
                 keys = pygame.key.get_pressed()
+                if sstate is not None:
+                    # update 侧对 keys 只做按下查询（keys[code]），dict 可直接
+                    # 代用（run_headless 同法）；真实按键与脚本输入按或合并。
+                    keys = {code: bool(keys[code]) or bool(sstate[code])
+                            for code in range(512)}
                 steps = 0
                 work_t0 = time.perf_counter()
                 while accumulator >= step and steps < 5:
@@ -887,6 +1013,11 @@ class GameApp:
                 self.draw()
                 pygame.display.flip()
                 self._perf_tick(time.perf_counter() - work_t0)
+                frame_no += 1
+                if (self.perf_stop_frames
+                        and self._perf is not None
+                        and self._perf["frames"] >= self.perf_stop_frames):
+                    break
         finally:
             # QUIT 经 sys.exit 穿透本循环；增量 flush 每 30 帧落盘，
             # 这里补收尾，窗口模式尾部样本不丢。
@@ -902,20 +1033,8 @@ class GameApp:
         self.demo_next_jump = 2.2
         for i in range(frames):
             t = i / FPS
-            events = []
-            state = {k: False for k in range(512)}
-            if self.state == "battle" and demo:
-                state[pygame.K_d] = t > 0.2
-                if t >= self.demo_next_attack:
-                    events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
-                    self.demo_next_attack += 1.05
-                if t >= self.demo_next_jump:
-                    events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_k))
-                    self.demo_next_jump += 3.2
-                if 4.0 <= t <= 4.08:
-                    state[pygame.K_w] = True
-                    if abs(t - 4.0) < 1 / FPS:
-                        events.append(pygame.event.Event(pygame.KEYDOWN, key=pygame.K_j))
+            state, script_events = self._script_inputs(t, demo=demo)
+            events = list(script_events)
             work_t0 = time.perf_counter()
             self.update(1 / FPS, state, events)
             self.draw()
