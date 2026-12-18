@@ -102,7 +102,10 @@ class GameApp:
             hero_rig = SkeletalHeroRegistry(
                 skeletal_hero_path,
                 pilot_clips=({pilot.clip_name} if pilot is not None else set()))
-            for action in Assets.HERO_ACTIONS:
+            nominated = Assets.HERO_ACTIONS
+            if getattr(hero_rig, "bundle", False):
+                nominated = (*nominated, *Assets.BUNDLE_ACTIONS)
+            for action in nominated:
                 if hero_rig.get(action) is None:
                     self.hero_withdrawn.append(
                         {"entry": action, "error": "not published at construction"})
@@ -114,31 +117,28 @@ class GameApp:
                     continue
                 except Exception as exc:  # 与怪物注册表同口径：记条目不拖垮启动
                     self.hero_errors.append({"entry": action, "error": str(exc)})
-            # P2.9 启用守卫：对每个提名动作做 48 种外观组合（cloth 1-6 ×
-            # weapon 1-8）合成，任一缺件即整体不启用（三入口一起回退旧路径）。
+            # 逐动作合成有效外观。旧单表保持整体回退，双英雄试装隔离失败条目。
             # 遍历提名清单而非只查首个：P3A 扩清单时守卫面自动跟随。
             # 已撤回的动作（未发布/pilot 争用）不进守卫：它们不走英雄路径，
             # 其合成失败不应连坐整体停用（P3A.4 按动作撤回语义）。
             withdrawn = {e["entry"] for e in self.hero_withdrawn}
-            for name in Assets.HERO_ACTIONS:
-                if self.hero_errors:
+            for name in nominated:
+                if self.hero_errors and not hero_rig.bundle:
                     break
+                if any(e["entry"] == name for e in self.hero_errors):
+                    continue
                 if name in withdrawn:
                     continue
                 entry = hero_rig.get(name)
                 if entry is None:  # prepare 已失败的条目，错误已记录
                     continue
-                for cloth in range(1, 7):
-                    for weapon in range(1, 9):
-                        try:
-                            entry.compose(1, cloth, weapon,
-                                          keep=not self.guard_nokeep)
-                        except Exception as exc:
-                            self.hero_errors.append(
-                                {"entry": f"{name} f1 ({cloth},{weapon})",
-                                 "error": str(exc)})
-                            break
-                    if self.hero_errors:
+                pairs = entry.appearances or ((c, w) for c in range(1, 7) for w in range(1, 9))
+                for cloth, weapon in pairs:
+                    try:
+                        entry.compose(1, cloth, weapon, keep=not self.guard_nokeep)
+                    except Exception as exc:
+                        self.hero_errors.append(
+                            {"entry": name, "error": f"f1 ({cloth},{weapon}): {exc}"})
                         break
             # P6.2 探针旗标：条目级缓存容量覆盖（默认 None = MAX_CACHE 不变）。
             if hero_cache_cap:
@@ -151,7 +151,11 @@ class GameApp:
                 for item in self.hero_errors:
                     print(f"[skeletal-hero] entry failed: "
                           f"{item['entry']}: {item['error']}", file=sys.stderr)
-                hero_rig = None
+                if hero_rig.bundle:
+                    for item in self.hero_errors:
+                        hero_rig.entries.pop(item["entry"], None)
+                else:
+                    hero_rig = None
             # P4.4 发布包进场前缺件失败：内置英雄骨骼表时，注册表加载失败、
             # 条目解析失败或导出内动作未发布必须在进入玩法前明确停止，禁止
             # 空帧进入战斗。开发环境保持上面的优雅回退语义不变；

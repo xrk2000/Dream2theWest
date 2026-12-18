@@ -84,6 +84,10 @@ class HeroActionEntry:
         self.base_dir = Path(base_dir)
         self.attach = export["attachments"]
         self._data_rows = data["frames_data"]
+        self.appearances = tuple(map(tuple, data.get("appearances", ())))
+        self.source_facing = data.get("source_facing", 1)
+        if self.source_facing not in (-1, 1):
+            raise HeroEntryError(f"{name}: invalid source facing")
         self.version = version or hashlib.sha256(
             json.dumps(data, sort_keys=True).encode()).hexdigest()[:16]
         self.overrides = [ov for ov in export.get("overrides", [])
@@ -152,6 +156,12 @@ class HeroActionEntry:
         layers = []
         for entry in row["entries"]:
             role = entry["role"]
+            if role == "part":
+                slot = entry["slot"]
+                if slot not in (None, "cloth", "weapon"):
+                    raise HeroEntryError(f"{self.name}: invalid slot {slot}")
+                if slot and entry["value"] != (cloth if slot == "cloth" else weapon):
+                    continue
             if role == "cloth":
                 part = entry["part"]
                 art_key = f"cloth/{part}/{cloth}"
@@ -249,7 +259,7 @@ class HeroActionEntry:
             if placed is None:
                 continue
             surface.blit(placed[0], (placed[1][0] + ox, placed[1][1] + oy))
-        if facing < 0:
+        if facing * self.source_facing < 0:
             surface = pygame.transform.flip(surface, True, False)
             ox = canvas_w - ox
         # 锚点语义：返回 master 原点 (0,0) 在画布中的位置；游戏侧以其为
@@ -279,7 +289,7 @@ class HeroActionEntry:
         fx, fy = self.game_feet
         ox0, oy0 = self.ox0, self.oy0
         w = self.size[0]
-        cx = (fx + ox0) if facing > 0 else (w - fx - ox0)
+        cx = (fx + ox0) if facing * self.source_facing > 0 else (w - fx - ox0)
         return (sx - scale * cx, sy - scale * (fy + oy0))
 
     def _placed(self, base, layer):
@@ -316,6 +326,10 @@ class SkeletalHeroRegistry:
     def __init__(self, export_path, pilot_clips=()):
         path = Path(export_path)
         export = json.loads(path.read_bytes())
+        self.bundle = "heroes" in export
+        if self.bundle:
+            self._load_bundle(path, export, pilot_clips)
+            return
         # P5.0.4 枢轴溯源三分支：
         #   a) 带 origin-measured-v1 戳（hero_export 新口径 / merge_export
         #      规范化副本）：pivot 即实测值，直接使用；
@@ -360,6 +374,53 @@ class SkeletalHeroRegistry:
                 # 都只记一条并跳过，坏条目不发布也不拖垮注册表。
                 self.errors.append({"entry": name, "error": str(exc)})
 
+    def _load_bundle(self, path, export, pilot_clips):
+        """Separate attachment roots, caches and failure domains per hero."""
+        self.entries, self.errors, self.pilot = {}, [], set(pilot_clips)
+        self.base_dir = path.resolve().parent
+        self.export = {"actions": {}}
+        self.legacy_table = False
+        self.version = hashlib.sha256(path.read_bytes()).hexdigest()[:16]
+        if export.get("schema") != 1 or set(export["heroes"]) != {"wukong", "tangseng"}:
+            raise HeroEntryError("invalid hero bundle")
+        for hero, spec in export["heroes"].items():
+            names = spec["actions"]
+            if not names or any(not n.startswith(hero + "/") for n in names):
+                raise HeroEntryError(f"{hero}: invalid action list")
+            self.export["actions"].update(dict.fromkeys(names))
+            try:
+                root = self.base_dir / hero
+                src = root / "hero_actions.json"
+                if not src.resolve().is_relative_to(self.base_dir):
+                    raise HeroEntryError("invalid manifest path")
+                raw = src.read_bytes()
+                data = json.loads(raw)
+                if ("heroes" in data or data.get("hero",hero) != hero
+                        or set(data["actions"]) != set(names)
+                        or hashlib.sha256(raw).hexdigest() != spec["sha256"]):
+                    raise HeroEntryError("manifest mismatch")
+                damaged = set()
+                for key, meta in data["attachments"].items():
+                    png = meta["png"]
+                    if png is None:
+                        continue
+                    file = root / "attachments" / png
+                    if (Path(png).name != png or not file.resolve().is_relative_to(root.resolve())
+                            or not file.is_file()
+                            or hashlib.sha256(file.read_bytes()).hexdigest() != meta["sha256"]):
+                        damaged.add(key)
+                child = SkeletalHeroRegistry(src, pilot_clips)
+                for name, entry in child.entries.items():
+                    used = {e.get("art") for row in entry._rows() for e in row["entries"]}
+                    used.update(key for ov in entry.overrides for key in ov.get("art", []))
+                    if used & damaged:
+                        self.errors.append({"entry":name,"error":f"invalid art {sorted(used & damaged)}"})
+                    else:
+                        self.entries[name] = entry
+                self.errors.extend(child.errors)
+            except (ValueError, OSError, KeyError, TypeError, HeroEntryError) as exc:
+                self.errors.append({"entry": hero, "error": str(exc)})
+
     def get(self, hero_action):
         return self.entries.get(hero_action)
 
@@ -386,12 +447,12 @@ class SkeletalHeroRegistry:
             for row in entry._data_rows:
                 for e in row["entries"]:
                     key = e.get("art")
-                    if not key or key in seen:
+                    if not key or (entry.base_dir, key) in seen:
                         continue
                     meta = entry.attach.get(key)
                     if meta and meta.get("png") is not None:
-                        seen.add(key)
-                        out.append(self.base_dir / "attachments" / meta["png"])
+                        seen.add((entry.base_dir, key))
+                        out.append(entry.base_dir / "attachments" / meta["png"])
         return out
 
     def preload(self, report=None):

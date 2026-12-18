@@ -175,15 +175,16 @@ class Assets:
                     "wukong/hit6", "wukong/hit7", "wukong/hit8",
                     "wukong/hit9", "wukong/hit10")
 
+    BUNDLE_ACTIONS = ("tangseng/jump1",)
+
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
 
-        三入口（战斗/背包/片头）共用此判定：准备失败时 app 已把
-        skeletal_hero 置 None，三处一起回退；按动作优雅撤回（P3A.4）
-        的动作记入 hero_withdrawn，同样回退旧路径。
+        三入口共享撤回判定。双英雄试装按动作隔离，兼容原单表回退。
         """
         reg = self.skeletal_hero
-        if (reg is None or hero_action not in self.HERO_ACTIONS
+        if (reg is None or (hero_action not in self.HERO_ACTIONS and
+                            not (hero_action in self.BUNDLE_ACTIONS and getattr(reg, "bundle", False)))
                 or hero_action in self.hero_withdrawn):
             return None
         return reg.get(hero_action)

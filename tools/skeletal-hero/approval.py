@@ -4,6 +4,7 @@ P5.0.2/0.3: expected checkpoints and frame counts come from
 reference_config.json; the candidate manifest is a parameter (the fixed P4
 paths remain as defaults so archived P4 commands keep working).
 """
+import hashlib
 import json
 from pathlib import Path
 from reference import ROOT, MASTER, load_actions, sha, source_hashes, config_hashes
@@ -37,6 +38,43 @@ def expected(actions, config=CONFIG):
                         yield (name, c, w, f, -1, "preview")
 
 
+def body_instances(nodes, prefix=""):
+    from reference import PARTS
+    for node in nodes:
+        symbol = node.item.symbol
+        if symbol in PARTS or symbol == 177:
+            continue
+        path = prefix + str(node.item.depth)
+        if node.frame is None:
+            yield path, symbol
+        else:
+            yield from body_instances(node.children, path + "/")
+
+
+def verify_body_paths(actions, data, cfg):
+    """Compare ordered depth chains before rasterization, including empty leaves."""
+    from reference import Movie, pose
+    movie = Movie(MASTER.read_bytes())
+    for name in actions:
+        hero, label = name.split("/")
+        outer = movie.timeline(movie.classes[cfg["heroes"][hero]["outer_class"]])
+        body, = [o for o in outer.frames[outer.labels[label]-1] if o.name == "body"]
+        frames = data["actions"][name]["frames_data"]
+        # P5.7 hit7 stores baked canvases, without individual SWF leaves.
+        if name == "wukong/hit7":
+            digest = hashlib.sha256(json.dumps(frames, sort_keys=True).encode()).hexdigest()
+            if digest != "6a8687f07dc7e35ecfc6c463886a7e4a371b9cfb3f29ad82017a83af03ebb99a":
+                raise ValueError(f"{name} changed baked frames require review")
+            continue
+        if len(frames) != len(movie.timeline(body.symbol).frames):
+            raise ValueError(f"{name} frame count mismatch")
+        for f, frame in enumerate(frames, 1):
+            expected = list(body_instances(pose(movie, body.symbol, f, f-1, 1, 1, [])))
+            actual = [(e["path"], e["symbol"]) for e in frame["entries"] if e["role"] == "body"]
+            if actual != expected or frame["frame"] != f:
+                raise ValueError(f"{name} frame {f} body paths expected {expected} got {actual}")
+
+
 def fingerprints(actions, export, candidate, ref, config=CONFIG):
     """candidate=None 时为 bootstrap 口径：只校验导出/母带/附件/参考新鲜度，
     不做候选提名检查（audit 先于候选存在；提名检查在构建期 require 强制）。
@@ -47,6 +85,7 @@ def fingerprints(actions, export, candidate, ref, config=CONFIG):
     data = read(export)
     if data["schema"] != 1 or data["master"]["sha256"] != sha(MASTER):
         raise ValueError("Invalid export")
+    verify_body_paths(actions, data, cfg)
     paths = [export, MASTER, ref/"index.json", ROOT/"main.py",
              ROOT/"data/items.json", ROOT/"assets/manifest.json", ROOT/"data/paperdoll.json"]
     paths.extend((ROOT/"game").rglob("*.py"))
