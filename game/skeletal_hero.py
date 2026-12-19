@@ -85,6 +85,8 @@ class HeroActionEntry:
         self.attach = export["attachments"]
         self._data_rows = data["frames_data"]
         self.appearances = tuple(map(tuple, data.get("appearances", ())))
+        # P5 悟空导出缺少朝向字段。保留旧 compose 的素材坐标约定供 UI 和母带审计使用。
+        self.legacy_left_art = name.startswith("wukong/") and "source_facing" not in data
         self.source_facing = data.get("source_facing", 1)
         if self.source_facing not in (-1, 1):
             raise HeroEntryError(f"{name}: invalid source facing")

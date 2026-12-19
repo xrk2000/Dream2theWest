@@ -2024,10 +2024,13 @@ class Player:
         # 成功即不叠纸娃娃/嵌套特效（特效已烘焙进母带合成图），
         # 返回 False（未提名/未发布/缺件）时整体落回旧路径。
         hero = getattr(self.assets, "skeletal_hero", None)
-        if hero is not None and self.assets.hero_entry(f"{self.hero}/{action}") is not None:
+        entry = self.assets.hero_entry(f"{self.hero}/{action}") if hero is not None else None
+        if entry is not None:
+            # 仅转换绘制方向。移动、打击框、子弹和残影的逻辑朝向保持不变。
+            facing = -self.facing if getattr(entry, "legacy_left_art", False) else self.facing
             if hero.draw(f"{self.hero}/{action}", self.anim.frame_index + 1,
                          self.cloth_id, self.weapon_id, surface, sx, sy,
-                         self.facing, alpha, flash=flash):
+                         facing, alpha, flash=flash):
                 return
         paper = getattr(self.assets, "paperdoll", None)
         jump2 = action == "jump2"

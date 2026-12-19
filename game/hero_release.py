@@ -74,15 +74,23 @@ def validate_monster(root):
     - 声明保留的 PNG 逐个哈希必须一致（撤回恢复与共享帧保护）。
     """
     payload = root / "skeletal"
-    release = json.loads((payload / "release.json").read_bytes())
+    meta = payload / "release.json"
+    release = json.loads(meta.read_bytes()) if meta.exists() else {}
+    manifest = root / "assets/manifest.json"
+    entries = json.loads(manifest.read_bytes())["clips"] if manifest.exists() else {}
+    monsters = {k: v for k, v in entries.items() if k.startswith("monster/")}
+    marked = {k for k, v in monsters.items() if v.get("renderer") == "skeletal"}
     record = release.get("monster_trim")
     if record is None:
+        if ("monster_index" in release or "monster_trim" in release or marked
+                or any(not c.get("frames") for c in monsters.values())):
+            raise ValueError("Missing monster trim metadata")
         return None
     index = json.loads((payload / "monster.json").read_bytes())
-    actual = {entry["clip"] for entry in index["rigs"]}
-    if actual != set(release["monster_index"]):
-        raise ValueError("Monster index mismatch: "
-                         f"{sorted(actual ^ set(release['monster_index']))}")
+    names = [entry["clip"] for entry in index["rigs"]]
+    actual = set(names)
+    if sorted(actual) != sorted(release["monster_index"]) or len(names) != len(actual):
+        raise ValueError("Monster index mismatch")
     for rel in record["trim"]:
         if (root / "assets" / rel).exists():
             raise ValueError(f"Trimmed monster PNG still packaged: {rel}")
@@ -94,19 +102,25 @@ def validate_monster(root):
             raise ValueError(f"Retained monster PNG changed: {rel}")
     if not (payload / "runtime").is_dir():
         raise ValueError("Bundled monster runtime missing")
-    for action, clip in json.loads(
-            (root / "assets/manifest.json").read_bytes())["clips"].items():
-        if not action.startswith("monster/"):
-            continue
-        declared = record.get("logical", {}).get(action)
-        if declared is not None and clip.get("logical_frames") != declared:
-            raise ValueError(f"Monster logical_frames tampered: {action}")
+    logical = record.get("logical", {})
+    if marked != actual or set(logical) != actual:
+        raise ValueError("Monster clip, logical and registry sets differ")
+    png_frames = {}
+    for action, clip in monsters.items():
         if action in actual:
-            if clip["frames"] or clip.get("renderer") != "skeletal":
+            count = logical[action]
+            if (type(count) is not int or count <= 0
+                    or type(clip.get("logical_frames")) is not int
+                    or clip["logical_frames"] != count or clip.get("frames") != []):
                 raise ValueError(f"Broken trimmed monster clip: {action}")
-        elif clip["frames"] and not all(
-                (root / "assets" / f).is_file() for f in clip["frames"]):
-            raise ValueError(f"PNG clip missing frames: {action}")
+        else:
+            frames = clip.get("frames")
+            if not isinstance(frames, list) or not frames or any(
+                    f not in record["retained"] for f in frames):
+                raise ValueError(f"PNG clip missing frames: {action}")
+            png_frames[action] = frames
+    if record.get("png_frames") != png_frames:
+        raise ValueError("Monster PNG action or frame order mismatch")
     # 终验：完整构造注册表（P8.4 精简包无 PNG 回退，任何 rig 失败都是
     # 空帧）——配置语义、骨骼/图集/页图/DLL/运行库损坏在此全部暴露。
     from .skeletal_monster import SkeletalMonsterRegistry

@@ -176,7 +176,11 @@ def compute_monster_trim(inventory: dict, enabled_keys,
     retained: dict = {}
     for key, row in inventory["actions"].items():
         if key in enabled_keys and key not in withdrawn:
-            trim.update(row["png"])
+            exclusive = set(row.get("preview_only", row["png"]))
+            if not exclusive <= row["png"].keys():
+                raise ValueError(f"Unknown trim path for {key}")
+            trim.update(exclusive)
+            retained.update({f: h for f, h in row["png"].items() if f not in exclusive})
         else:
             retained.update(row["png"])
     overlap = trim & retained.keys()

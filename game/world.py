@@ -53,6 +53,19 @@ PORTAL_ACTION_KEYS = (pygame.K_s, pygame.K_j, pygame.K_k, pygame.K_DOWN)
 PORTAL_FADE_SECONDS = 1.0
 
 
+class _BattleKeys:
+    """单人战斗中合并方向键和 A/D，兼容按键数组与脚本输入。"""
+
+    def __init__(self, keys):
+        self.keys = keys
+
+    def __getitem__(self, key):
+        if key in (pygame.K_a, pygame.K_d):
+            arrow = pygame.K_LEFT if key == pygame.K_a else pygame.K_RIGHT
+            return Player._key_down(self.keys, key) or Player._key_down(self.keys, arrow)
+        return self.keys[key]
+
+
 class World:
     def __init__(self, assets: Assets, level: Level, saved: dict | None = None,
                  inventory: list | None = None,
@@ -1100,7 +1113,7 @@ class World:
         while self._logic_acc >= LOGIC_DT and steps < 5:
             queued = self._pending_events
             self._pending_events = []
-            self._step(LOGIC_DT, keys, queued)
+            self._step(LOGIC_DT, _BattleKeys(keys), queued)
             self._logic_acc -= LOGIC_DT
             steps += 1
             if self.finished:
@@ -1146,7 +1159,7 @@ class World:
                 if key == pygame.K_j:
                     # 松键时只播放身体动作，真正的判定帧要到下一帧才执行。
                     p.request_tang_release()
-                if key in (pygame.K_a, pygame.K_d):
+                if key in (pygame.K_a, pygame.K_d, pygame.K_LEFT, pygame.K_RIGHT):
                     p.double_count = 0
                     p.running = False
                 continue
@@ -1188,9 +1201,9 @@ class World:
                     # 变身与暂停在同一个按键帧内完成；
                     # 冻结前不要再执行一次常规的英雄/怪物更新。
                     return
-            elif key == pygame.K_a:
+            elif key in (pygame.K_a, pygame.K_LEFT):
                 p.tap_direction(-1, self.time)
-            elif key == pygame.K_d:
+            elif key in (pygame.K_d, pygame.K_RIGHT):
                 p.tap_direction(1, self.time)
             elif key == pygame.K_s:
                 # 只有 S+K 组合才能从单向平台向下穿过；

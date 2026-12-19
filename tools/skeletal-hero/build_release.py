@@ -352,6 +352,10 @@ def _build(args, variant, actions, withdrawn, approval_hash,
                              renderer="skeletal")
             monster_index = sorted(set(config["rigs"][i]["clip"]
                                        for i in range(len(config["rigs"]))))
+            m_report["png_frames"] = {
+                k: v["frames"] for k, v in manifest["clips"].items()
+                if k.startswith("monster/") and k not in monster_index
+            }
             m_report["retained_count"] = len(m_retained)
             m_report["logical"] = {name: manifest["clips"][name]["logical_frames"]
                                    for name in enabled
