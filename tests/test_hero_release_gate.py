@@ -41,6 +41,42 @@ class HeroGateTest(unittest.TestCase):
         (self.root/"skeletal/release.json").write_text(json.dumps(dict(
             actions=self.actions,variant="slim",hero_export_sha256=sha(self.file))))
 
+    def test_dual_release_damage(self):
+        index = self.file.with_name("heroes.json")
+        self.file.unlink()
+        heroes, clips = {}, {}
+        for hero in ("wukong", "tangseng"):
+            name = hero + "/hurt"
+            table = index.parent / hero / self.file.name
+            art = table.parent / "attachments/test.png"
+            art.parent.mkdir(parents=True)
+            art.write_bytes(self.art.read_bytes())
+            table.write_text(json.dumps(dict(self.data, actions={name: self.data["actions"][self.name]})))
+            heroes[hero] = dict(actions=[name], sha256=sha(table))
+            clips[name] = dict(frames=[], logical_frames=1, renderer="skeletal")
+        self.manifest.write_text(json.dumps(dict(clips=clips)))
+        index.write_text(json.dumps(dict(schema=1, heroes=heroes)))
+        release = self.root / "skeletal/release.json"
+        release.write_text(json.dumps(dict(actions=list(clips), dual=True, variant="slim",
+                                           hero_export_sha256=sha(index))))
+        def load():
+            return validate(self.root, self.actions, ["tangseng/hurt"])
+        self.assertEqual(load(), index)
+        for file in (release, index, table, art, index.parent / "wukong" / table.name):
+            raw = file.read_bytes()
+            file.unlink()
+            with self.assertRaises((ValueError, OSError)):
+                load()
+            file.write_bytes(raw)
+        art.write_bytes(b"wrong")
+        with self.assertRaises(ValueError):
+            load()
+        art.write_bytes(self.art.read_bytes())
+        del clips["tangseng/hurt"]
+        self.manifest.write_text(json.dumps(dict(clips=clips)))
+        with self.assertRaises(ValueError):
+            load()
+
     def test_missing_table_and_single_action(self):
         self.assertEqual(validate(self.root,self.actions),self.file)
         self.file.unlink()
@@ -84,3 +120,20 @@ class HeroGateTest(unittest.TestCase):
         for got in (order[::-1], ["body/1","cloth/cloth2/2"]):
             self.assertIn("layers",audit.compare([],frame,frame,order,got)["errors"])
         self.assertIn("empty",audit.compare([],frame,audit.blank(),order,order)["errors"])
+
+class TrimBandsTest(unittest.TestCase):
+    def test_only_owned_complete_bands_can_be_removed(self):
+        with patch.object(sys, "path", [str(TOOLS), *sys.path]):
+            from build_release import prune_bands
+        name = "tangseng/wait_b1"
+        folder = "sprites/" + name
+        frames = [folder + "/0.png", folder + "/1.png"]
+        paper = {"heroes": {"tangseng": {"actions": {
+            "wait": {"bands": {"1": {"path": folder}}}}}}}
+        manifest = {"clips": {name: {"frames": frames}, "tangseng/wait": {"frames": []}}}
+        with self.assertRaises(ValueError):
+            prune_bands(manifest, paper, [], set(frames))
+        with self.assertRaises(ValueError):
+            prune_bands(manifest, paper, ["tangseng/wait"], {frames[0]})
+        prune_bands(manifest, paper, ["tangseng/wait"], set(frames))
+        self.assertEqual(list(manifest["clips"]), ["tangseng/wait"])

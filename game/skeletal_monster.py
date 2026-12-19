@@ -134,7 +134,11 @@ class SkeletalMonsterRig:
         if not self.will_draw(monster):
             return False
         clip = monster._clip(monster.action)
-        frame = min(max(int(monster.frame) - 1, 0), clip.frame_count - 1)
+        # Offline renderers pass raw artwork indices without gameplay variants.
+        if (getattr(monster, "action_spec", None) or {}).get("frame_variants"):
+            frame = monster._display_frame_index(clip)
+        else:
+            frame = min(max(int(monster.frame) - 1, 0), clip.frame_count - 1)
         state = self.make_state(self.skeleton)
         state.set_animation(0, self.animation, False, 0)
         state.update(frame / RIG_FPS)

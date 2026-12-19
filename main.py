@@ -100,7 +100,7 @@ def run(args: argparse.Namespace) -> None:
         if args.skeletal_hero is not None:
             raise SystemExit("发布包已内置英雄骨骼表，--skeletal-hero 仅用于开发运行")
         try:
-            args.skeletal_hero = validate(Path(sys._MEIPASS), Assets.HERO_ACTIONS)
+            args.skeletal_hero = validate(Path(sys._MEIPASS), Assets.HERO_ACTIONS, Assets.BUNDLE_ACTIONS)
         except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
             raise SystemExit(f"[skeletal-hero] 发布资源校验失败，无法进场：{exc}") from exc
 
@@ -120,6 +120,10 @@ def run(args: argparse.Namespace) -> None:
                   perf_stop_frames=args.perf_stop_frames,
                   hero_cache_cap=args.max_cache,
                   guard_nokeep=not args.guard_keep)
+    if (getattr(sys, "frozen", False) and args.skeletal_hero
+            and args.skeletal_hero.name == "heroes.json"
+            and (app.hero_errors or app.hero_withdrawn)):
+        raise SystemExit("双英雄精简包初始化失败，无法回退到已裁剪帧")
     if args.check_equipment:
         from game.release_check import check_equipment
 

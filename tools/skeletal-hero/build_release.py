@@ -180,10 +180,47 @@ def cmd_check(args):
     return 0
 
 
+def dual_approval(args):
+    from approval import require
+    from tang_check import require_trial, read
+    from game.assets import Assets
+    wk = args.export / "hero_actions.json"
+    ts = args.tang / "hero_actions.json"
+    require_trial(ts, args.trial)
+    if set(read(ts)["actions"]) != set(Assets.BUNDLE_ACTIONS):
+        raise ValueError("All Tang actions required")
+    approved = require(args.approval, Assets.HERO_ACTIONS, wk, args.candidate)
+    return {"wukong": approved, "tangseng": digest(args.trial / "checked.json"),
+            "tables": [digest(wk), digest(ts)]}
+
+
+def prune_bands(manifest, paper, actions, trimmed):
+    """Drop only fully trimmed auxiliary clips owned by migrated actions."""
+    owned = set()
+    for name in actions:
+        hero, act = name.split("/")
+        info = paper["heroes"][hero]["actions"].get(act, {})
+        owned.update(band["path"] for band in (info.get("bands") or {}).values())
+    clips = manifest["clips"]
+    for name, clip in list(clips.items()):
+        paths = set(clip["frames"])
+        if not paths.intersection(trimmed):
+            continue
+        if (name in actions or not paths <= trimmed
+                or {Path(f).parent.as_posix() for f in paths} != {"sprites/" + name}
+                or "sprites/" + name not in owned):
+            raise ValueError(f"Trim would break clip {name}")
+        del clips[name]
+
+
 def cmd_build(args):
     variant = args.variant
     if variant not in ("full", "slim"):
         raise SystemExit("unknown variant")
+    if bool(args.tang) != bool(args.trial) or (args.tang and (variant != "slim" or args.withdraw)):
+        raise SystemExit("Dual slim requires --tang and --trial without withdrawals")
+    if args.six and not args.tang:
+        raise SystemExit("--six requires dual hero trial")
     withdrawn = tuple(args.withdraw or ())
     approval_hash = None
     if variant == "full":
@@ -193,13 +230,20 @@ def cmd_build(args):
         if args.export is None or args.candidate is None or args.approval is None:
             raise SystemExit("slim build requires --export --candidate --approval")
         export_dir = args.export
-        actions = resolve_actions(args)
-        from approval import require
-        approval_hash = require(args.approval, actions,
-                                export_dir / "hero_actions.json", args.candidate)
+        if args.tang:
+            approval_hash = dual_approval(args)
+            from game.assets import Assets
+            actions = Assets.HERO_ACTIONS + Assets.BUNDLE_ACTIONS
+        else:
+            actions = resolve_actions(args)
+            from approval import require
+            approval_hash = require(args.approval, actions,
+                                    export_dir / "hero_actions.json", args.candidate)
     version = datetime.now().strftime("%Y%m%d-%H%M%S")
     tag = variant + (("-wd-" + "-".join(w.split("/")[1] for w in withdrawn))
                      if withdrawn else "")
+    if args.six:
+        tag = "six"
     work = ROOT / "build" / f"hero-{tag}-{version}"
     dist = ROOT / "dist" / work.name
     work.mkdir(parents=True)
@@ -228,8 +272,14 @@ def _build(args, variant, actions, withdrawn, approval_hash,
         raise ValueError("Unapproved monster configuration")
     config.update(runtime="runtime", library="skeletal_pixels_v2.dll")
     shutil.copy2(dll, payload)
-    for ext in ("json", "atlas", "png"):
-        shutil.copy2(LAYERS / f"monster6_hit2.{ext}", payload)
+    if args.six:
+        from tools.monster_bundle import inspect_manifest, stage_six
+        production = STASH / "monster-pilot/production/manifest.json"
+        inventory = inspect_manifest(production, STASH)
+        config = stage_six(inventory, STASH, payload)
+    else:
+        for ext in ("json", "atlas", "png"):
+            shutil.copy2(LAYERS / f"monster6_hit2.{ext}", payload)
     for name in ("LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(VENDOR / name, payload)
     shutil.copytree(VENDOR / "rigby2d", payload / "runtime/rigby2d",
@@ -241,14 +291,24 @@ def _build(args, variant, actions, withdrawn, approval_hash,
     trim = []
     trim_rel = set()
     if variant != "full":
-        export_json = export_dir / "hero_actions.json"
-        shutil.copytree(export_dir / "attachments",
-                        payload / "hero" / "attachments")
-        export = json.loads(export_json.read_text(encoding="utf8"))
-        export["actions"] = {name: export["actions"][name] for name in actions}
-        (payload / "hero" / "hero_actions.json").write_text(
-            json.dumps(export, ensure_ascii=False), encoding="utf8")
-        trim, report = compute_trim(actions, export_json)
+        if args.tang:
+            export_json = export_dir / "hero_actions.json"
+            shutil.copytree(args.trial / "bundle", payload / "hero")
+            tables = [digest(payload / "hero" / h / "hero_actions.json")
+                      for h in ("wukong", "tangseng")]
+            if tables != approval_hash["tables"]:
+                raise ValueError("Packaged tables differ from approved exports")
+            trim, report = compute_trim(actions, export_json)
+            compute_trim(actions, args.tang / "hero_actions.json")
+        else:
+            export_json = export_dir / "hero_actions.json"
+            shutil.copytree(export_dir / "attachments",
+                            payload / "hero" / "attachments")
+            export = json.loads(export_json.read_text(encoding="utf8"))
+            export["actions"] = {name: export["actions"][name] for name in actions}
+            (payload / "hero" / "hero_actions.json").write_text(
+                json.dumps(export, ensure_ascii=False), encoding="utf8")
+            trim, report = compute_trim(actions, export_json)
         # trim 为仓库根相对路径（assets/...）；assets 拷贝树内为去前缀路径。
         trim_rel = {p[len("assets/"):] if p.startswith("assets/") else p
                     for p in trim}
@@ -257,6 +317,7 @@ def _build(args, variant, actions, withdrawn, approval_hash,
             entry = manifest["clips"][action]
             entry.update(logical_frames=len(entry["frames"]), frames=[],
                          renderer="skeletal")
+        prune_bands(manifest, load_paperdoll(), actions, trim_rel)
         shutil.copytree(ROOT / "assets", assets, ignore=lambda folder, names: [
             n for n in names if (Path(folder) / n).relative_to(
                 ROOT / "assets").as_posix() in trim_rel])
@@ -272,15 +333,19 @@ def _build(args, variant, actions, withdrawn, approval_hash,
     else:
         shutil.copytree(ROOT / "assets", assets)
 
-    meta = {"variant": variant, "version": version, "approval_sha256": approval_hash,
+    entry = "heroes.json" if args.tang else "hero_actions.json"
+    meta = {"dual": bool(args.tang), "variant": variant, "version": version, "approval_sha256": approval_hash,
             "actions": list(actions), "withdrawn": list(withdrawn), "trim": trim,
             "export_sha256": (digest(export_json) if variant != "full" else None),
             "candidate_sha256": (digest(args.candidate) if variant != "full"
                                  and args.candidate else None),
-            "hero_export_sha256": (digest(payload / "hero" / "hero_actions.json")
+            "hero_export_sha256": (digest(payload / "hero" / entry)
                                    if variant != "full" else None),
             "git": subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT,
                                   capture_output=True, text=True).stdout.strip()}
+    if args.six:
+        meta["monster_trial"] = [entry["clip"] for entry in config["rigs"]]
+        meta["monster_inventory"] = inventory["fingerprint"]
     meta["dirty"] = bool(subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT,
         capture_output=True, text=True).stdout.strip())
@@ -296,15 +361,28 @@ def _build(args, variant, actions, withdrawn, approval_hash,
                       (data_src, "data"), (ROOT / "readme.md", ".")):
         if Path(src).exists():
             cmd.extend(["--add-data", f"{src};{dest}"])
+    if variant != "full":
+        sys.path.insert(0, str(ROOT))
+        from game.hero_release import validate
+        validate(work, actions)
+        for clip in manifest["clips"].values():
+            for frame in clip["frames"]:
+                if not (assets / frame).is_file():
+                    raise ValueError(f"Missing staged frame {frame}")
     subprocess.run(cmd + ["main.py"], cwd=ROOT, check=True)
     app = dist / NAME
     if variant != "full":
-        if require(args.approval, actions, export_dir / "hero_actions.json",
+        if args.tang:
+            if dual_approval(args) != approval_hash:
+                raise ValueError("Dual approval changed during build")
+        elif require(args.approval, actions, export_dir / "hero_actions.json",
                    args.candidate) != approval_hash:
             raise ValueError("Approval changed during build")
         sys.path.insert(0, str(ROOT))
         from game.hero_release import validate
         validate(app, actions)
+        if args.six and inspect_manifest(production, STASH) != inventory:
+            raise ValueError("Monster inputs changed during build")
     src_set = files(ROOT / "assets") if variant == "full" else \
         files(ROOT / "assets") - trim_rel
     if variant == "full":
@@ -337,6 +415,9 @@ def _build(args, variant, actions, withdrawn, approval_hash,
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("check", "build"))
+    p.add_argument("--six", action="store_true", help="P8 six-monster-action trial, retain PNGs")
+    p.add_argument("--tang", type=Path, help="Tang source build for dual slim")
+    p.add_argument("--trial", type=Path, help="Tang check directory containing bundle")
     p.add_argument("--variant", default="slim")
     p.add_argument("--export", type=Path,
                    help="candidate-side export dir (hero_actions.json + attachments/)")
@@ -352,6 +433,8 @@ def main():
     # 是 build/、dist/ 下按时间戳新建的目录（同秒冲突 fail-closed）。
     if args.mode == "check":
         args.out.mkdir(parents=True, exist_ok=True)
+    if args.mode == "check" and (args.tang or args.trial or args.six):
+        p.error("Dual options require build")
     return cmd_check(args) if args.mode == "check" else cmd_build(args)
 
 

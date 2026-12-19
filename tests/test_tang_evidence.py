@@ -29,6 +29,11 @@ class Evidence(unittest.TestCase):
         if not (cls.base/"checked.json").exists():
             raise unittest.SkipTest("requires P7.B1 jump1 control fixture")
 
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.current = Path(tmp.name) / "control"
+        check(cls.job / "build", cls.current, ["jump1"])
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -40,7 +45,7 @@ class Evidence(unittest.TestCase):
         shutil.copytree(self.job/"build",self.src,ignore=shutil.ignore_patterns(
             "render","tmp","logs","flashlib","*.swf"))
         for n in ("checked.json","rows-jump1.json"):
-            shutil.copy(self.base/n,self.checked/n)
+            shutil.copy(self.current/n,self.checked/n)
         # Make sure the control passes before attributing rejection to tampering.
         require_trial(self.file,self.checked)
 

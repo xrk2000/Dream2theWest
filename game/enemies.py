@@ -2066,13 +2066,14 @@ class Monster:
 
     def _display_frame_index(self, clip) -> int:
         """逻辑帧号 → 导出帧下标（frame_variants 存在时按角色重映射）。"""
-        idx = min(max(self.frame - 1, 0), len(clip.frames) - 1)
+        count = clip.frame_count if hasattr(clip, "frame_count") else len(clip.frames)
+        idx = min(max(self.frame - 1, 0), count - 1)
         variants = (self.action_spec or {}).get("frame_variants")
         if variants:
             table = variants.get(self._frame_variant_hero()) or variants.get("wukong")
             if table:
                 logical = min(max(self.frame - 1, 0), len(table) - 1)
-                idx = min(max(int(table[logical]) - 1, 0), len(clip.frames) - 1)
+                idx = min(max(int(table[logical]) - 1, 0), count - 1)
         return idx
 
     def draw(self, surface: pygame.Surface, camera_x: float) -> None:

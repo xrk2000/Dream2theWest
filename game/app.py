@@ -83,7 +83,7 @@ class GameApp:
             monster_rig = SkeletalMonsterRegistry(skeletal_monster_path)
             # 清单条目失败只回退该动作（PNG），但必须可观测：生产总清单
             # 冒烟要求 errors 为空，这里显式上报，避免配置错误静默。
-            self.skeletal_errors = list(monster_rig.errors)
+            self.skeletal_errors = monster_rig.errors
             for item in self.skeletal_errors:
                 print(f"[skeletal] manifest entry failed: "
                       f"{item['entry']}: {item['error']}", file=sys.stderr)

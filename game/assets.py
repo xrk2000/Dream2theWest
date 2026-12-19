@@ -175,9 +175,10 @@ class Assets:
                     "wukong/hit6", "wukong/hit7", "wukong/hit8",
                     "wukong/hit9", "wukong/hit10")
 
-    BUNDLE_ACTIONS = ("tangseng/jump1", "tangseng/jump3", "tangseng/hit4",
-                      "tangseng/hit5", "tangseng/wait", "tangseng/walk",
-                      "tangseng/run")
+    BUNDLE_ACTIONS = ("tangseng/jump1", "tangseng/jump2", "tangseng/jump3",
+                      "tangseng/hurt", "tangseng/hit1", "tangseng/hit2",
+                      "tangseng/hit3", "tangseng/hit4", "tangseng/hit5",
+                      "tangseng/wait", "tangseng/walk", "tangseng/run")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。
@@ -327,7 +328,15 @@ class Assets:
 
         rig = self._skeletal_rigs().get(name)
         if rig is not None:
-            rig.prepare(clip)
+            try:
+                rig.prepare(clip)
+            except Exception as exc:
+                registry = self.skeletal_monster
+                if not data["frames"] or not hasattr(registry, "rigs"):
+                    raise
+                registry.errors.append({"entry": name, "error": f"prepare: {exc}"})
+                del registry.rigs[name]
+                return self._clip_from(name, data, on_frame)
         return clip
 
     def _load_clips(self) -> None:

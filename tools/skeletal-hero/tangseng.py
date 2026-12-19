@@ -152,7 +152,11 @@ def pose_level(movie, sid, frame, paths, excluded, layer_defs, c, w, base=0,
                                   c, w, age, full)
             out.append(Node(obj, sub, children))
             continue
-        if part is not None:  # 已知 body 39 clip：整件栅格（自然帧）
+        if full in paths or part is not None:
+            # 已知 body 39 clip：整件栅格（自然帧）。hit3（P7.D3）的 body
+            # 时间轴出现无名多帧容器（depth 1 sym 922 = 50 帧引导容器、
+            # depth 7/70 同族）——layer_map 的 body 分类把它们映射进 paths
+            # （part=None），同样按整件栅格处理。
             children = resolve(movie, sid2, sub, {})
             out.append(Node(obj, sub, children))
             continue
@@ -211,17 +215,68 @@ def emit_tree(movie, sid, f, nodes, slot_of, layer_defs, combos, art, entries,
                 raise ValueError(f"{name} f{f} {key}: mapped slot without sync")
             static = ("/" not in key and path_static(worlds, key)
                       and len(slot_paths.get(part, ())) == 1)
+            nested = False
             xmat = not a_ok.get((part, obj.symbol), True)
             # Role2 loop actions hold a small set of rotated/sheared costume
-            # poses (wait 身呼吸、walk/run 四肢摆动)。Rasterize each repeated
-            # vector bind once instead of rotating an already rasterized
-            # texture. Keep translation and slot selection live. 按动作显式
-            # 加入（P7.B1 wait、P7.B2 walk、P7.B3 run）：无条件泛化会改写
-            # 已验收动作（如 jump1 恒定矩阵槽位）的产物键，违反不动已验收
-            # 产物铁律；新动作加入时须自带行存零回退门。
-            if (name in ("wait", "walk", "run") and not path and sync["var"] == "cloth"
+            # poses (wait 身呼吸、walk/run 四肢摆动、jump2 全身翻转)。
+            # Rasterize each repeated vector bind once instead of rotating an
+            # already rasterized texture. Keep translation and slot selection
+            # live. 按动作显式加入（P7.B1 wait、P7.B2 walk、P7.B3 run、
+            # P7.C1 jump2）：无条件泛化会改写已验收动作（如 jump1 恒定矩阵
+            # 槽位）的产物键，违反不动已验收产物铁律；新动作加入时须自带
+            # 行存零回退门。jump2 的武器槽同样逐帧旋转抡转（depth 62→5 的
+            # behind→body→front 翻转由 paperdoll 数据驱动），且全部槽位嵌
+            # 在旋转 wrapper 容器下（key 带路径）：静态化时把祖先变换并入
+            # 槽位局部矩阵（仿射分解 T·M，平移留给运行时），否则 wrapper
+            # 旋转会在运行时重采样产生残差（B 方案 @rest 首验 max 2,015）。
+            if (name in ("wait", "walk", "run") and not path
+                    and sync["var"] == "cloth"
                     and world.values()[:4] != Matrix().values()[:4]
                     and sum(m == world for m in worlds[key].values()) >= 2):
+                static = True
+                xmat = True
+            elif name == "jump2" and sync["var"] in ("cloth", "weapon"):
+                # jump2 专属：全部槽位（含嵌套 wrapper 下的）都逐帧静态化。
+                # 注意不得并入上面 wait/walk/run 的条件——B3 首验时误把
+                # 武器槽扩进通用条件，wait/walk/run 已验收行存被改写
+                # （零回退门 FAIL 即回滚）。
+                static = True
+                xmat = True
+                if path:
+                    nested = True
+            elif name == "hurt" and not path and sync["var"] in ("cloth", "weapon"):
+                # hurt 专属（P7.C2）：单帧受击姿势 ×15，全槽位旋转/切变矩阵，
+                # 且 cloth749 双实例（depth 28 身后 + 49 身前，矩阵不同）——
+                # 双路径使通用 A 方案的"part/symbol 单路径"条件失败，B 方案
+                # 的 ~140° 旋转重采样必超标。放行 hurt 顶层双实例：@m 键后缀
+                # 按矩阵六元组区分两个实例（矩阵不同天然不撞键），15 帧恒定
+                # world 使单帧 art 全动作共享。
+                static = True
+                xmat = True
+            elif name == "hit1" and not path and sync["var"] in ("cloth", "weapon"):
+                # hit1 专属（P7.D1）：普攻起手 11 帧，全槽位旋转/切变矩阵；
+                # weapon1 双实例（depth 9/57，矩阵相同→共享同一 art）携带
+                # ratio 容器叠加混合子树（父 722 ratio=0700 + 子 717 blend
+                # 13，见 jobs/hero-tangseng/effects02/ P6.4.3 专项：保留武器
+                # 内部子树的分层合成可行）；cloth749 帧间波动（f1 单条
+                # depth 53、f6+ 双条 21+53）。双路径放行同 hurt 模式。
+                static = True
+                xmat = True
+            elif name == "hit2" and not path and sync["var"] in ("cloth", "weapon"):
+                # hit2 专属（P7.D2）：蓄力法术斩 9 帧（f1 freeze 蓄力停帧），
+                # 全槽位旋转/切变矩阵；weapon1 三路径 {9,43,57}——f1 双实例
+                # 9+57，f5 起 57→43 前后层翻转（57 在 749/755 之间，43 在
+                # 745/749 之间，武器层序切换）；cloth749 双路径 {21,53}。
+                # 双实例矩阵相同→共享同一 art；多路径放行同 hurt/hit1 模式。
+                static = True
+                xmat = True
+            elif name == "hit3" and not path and sync["var"] in ("cloth", "weapon"):
+                # hit3 专属（P7.D3）：玄冰阵 48 帧，全系列最复杂槽位——
+                # weapon1 五路径 {6,8,43,58,67}（帧间部件切换多实例）、
+                # cloth749 三路径 {20,58,68}、cloth903 双路径 {33,79} 仅
+                # f3-12（天煞羽袍 window 同步晚层，slot_values 的 window
+                # 分支与"越界=无设计"口径 B1 已修）。多路径放行同
+                # hurt/hit1/hit2 模式；分身绘制保留旧资源（roadmap 既定）。
                 static = True
                 xmat = True
             for v in slot_values(sync, combos):
@@ -231,6 +286,9 @@ def emit_tree(movie, sid, f, nodes, slot_of, layer_defs, combos, art, entries,
                 clocks = {f"{key}@{csym}": dict(mode="freeze", offset=idx-1,
                                                 free_children=True)}
                 node = node_at(flatten(resolve(movie, sid, f, clocks)), key)
+                if nested:
+                    node = replace(node, item=replace(node.item,
+                                                      matrix=world))
                 if idx and not node.children:
                     continue
                 art_key, bind, e_world = emit_part(art, name, f, node, world,
@@ -248,7 +306,7 @@ def emit_tree(movie, sid, f, nodes, slot_of, layer_defs, combos, art, entries,
                       art, entries, worlds, name, sharing, a_ok, excluded,
                       key, world)
             continue
-        if movie.defs[obj.symbol][0] == 39:
+        if movie.defs[obj.symbol][0] == 39 and obj.symbol not in body_paths:
             raise ValueError(f"{name} f{f} {key}: unknown animated clip sym={obj.symbol}")
         static = ("/" not in key and path_static(worlds, key)
                   and len(body_paths.get(obj.symbol, ())) == 1)
@@ -257,7 +315,10 @@ def emit_tree(movie, sid, f, nodes, slot_of, layer_defs, combos, art, entries,
                                            "body", obj.symbol, 0, static, xmat)
         entries.append(dict(role="part", path=key, symbol=obj.symbol,
                             part=None, slot=None, value=0, art=art_key,
-                            inner=None,
+                            # hit3（P7.D3）的 body 多帧容器（sym 922 等）按
+                            # 自然帧记录（参考侧 Node.frame=sub），shape 叶子
+                            # frame=None 与既有动作一致。
+                            inner=nd.frame,
                             **({"bind": bind} if bind else {}),
                             world=e_world))
 
