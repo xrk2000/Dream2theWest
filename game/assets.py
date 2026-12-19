@@ -175,7 +175,9 @@ class Assets:
                     "wukong/hit6", "wukong/hit7", "wukong/hit8",
                     "wukong/hit9", "wukong/hit10")
 
-    BUNDLE_ACTIONS = ("tangseng/jump1",)
+    BUNDLE_ACTIONS = ("tangseng/jump1", "tangseng/jump3", "tangseng/hit4",
+                      "tangseng/hit5", "tangseng/wait", "tangseng/walk",
+                      "tangseng/run")
 
     def hero_entry(self, hero_action: str):
         """英雄可用且动作在提名清单内时返回已发布条目，否则 None（走旧路径）。

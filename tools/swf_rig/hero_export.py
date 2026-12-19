@@ -359,8 +359,9 @@ def render_art(movie, out, art_nodes, bare_nodes=None):
             continue
         target = attach_dir / f"{art_key.replace('/', '_')}.png"
         pygame.image.save(surface, str(target))
+        # P7.A：pivot 保留亚像素（旋转部件的枢轴截断会放大成整圈边缘差）
         result[art_key] = dict(png=target.name, size=list(surface.get_size()),
-                               pivot=[int(pivot[0]), int(pivot[1])],
+                               pivot=[float(pivot[0]), float(pivot[1])],
                                sha256=hashlib.sha256(target.read_bytes()).hexdigest())
     return result
 

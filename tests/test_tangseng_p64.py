@@ -9,7 +9,8 @@ from unittest.mock import patch
 import pygame
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools/skeletal-hero"))
-from tangseng import MASTER, Movie, inventory, save, sha, source_pose, variant
+from tangseng import (MASTER, PAPER, Movie, inventory, save, sha, source_pose,
+                      sync_index)
 from game.skeletal_hero import SkeletalHeroRegistry, HeroEntryError
 
 
@@ -27,15 +28,40 @@ class MasterTests(unittest.TestCase):
         self.assertEqual(actions["jump1"]["feet"],[-8,46])
 
     def test_sync(self):
-        self.assertIsNone(variant(dict(kind="window",min=4,offset=3),3))
-        self.assertEqual(variant(dict(kind="window",min=4,offset=3),4),1)
-        self.assertIsNone(variant(dict(kind="hidden_above",max=3),4))
-        self.assertEqual(variant(dict(kind="hidden_above",max=3),3),3)
+        self.assertIsNone(sync_index(dict(kind="window",min=4,offset=3),3))
+        self.assertEqual(sync_index(dict(kind="window",min=4,offset=3),4),1)
+        self.assertIsNone(sync_index(dict(kind="hidden_above",max=3),4))
+        self.assertEqual(sync_index(dict(kind="hidden_above",max=3),3),3)
+
+    def test_wait_cloth6_preserves_repeated_hood_bind(self):
+        from tangseng import build
+        movie = Movie(MASTER.read_bytes())
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            actions, _, doll = inventory(movie, root)
+            with patch("tangseng.render_art", return_value={}):
+                build(movie, root, actions, [(6, 1)], doll, ["wait"])
+            data = json.loads((root/"hero_actions.json").read_bytes())
+        rows = data["actions"]["tangseng/wait"]["frames_data"]
+        keys = set()
+        for row in rows[62:]:
+            parts = {e["part"]: e for e in row["entries"] if e["part"]}
+            self.assertNotIn("cloth810", parts)
+            self.assertEqual(parts["cloth755"]["inner"], 6)
+            sleeve = parts["cloth749"]
+            self.assertEqual(sleeve["inner"], 3)
+            self.assertIn("bind", sleeve)
+            self.assertEqual(sleeve["world"][:4], [1,0,0,1])
+            keys.add(sleeve["art"])
+        self.assertEqual(len(keys), 1)
 
     def test_source_slots(self):
         movie = Movie(MASTER.read_bytes())
+        doll = json.loads(PAPER.read_bytes())["heroes"]["tangseng"]
         for c in range(1,7):
-            nodes = source_pose(movie,1016,1,c,8)
+            nodes, _lm = source_pose(movie,1016,1,c,8,
+                                     doll["actions"]["jump1"]["layers"][0],
+                                     doll["layers"])
             ids = {n.item.symbol:n.frame for n in nodes}
             self.assertEqual(ids.get(737), c-3 if c>3 else None)
             self.assertEqual(ids.get(1014), c if c<=3 else None)
@@ -100,4 +126,3 @@ class DualRegistry(unittest.TestCase):
         self.index.write_text(json.dumps(dict(schema=1,heroes=self.heroes)))
         with self.assertRaises(HeroEntryError):
             SkeletalHeroRegistry(self.index)
-
