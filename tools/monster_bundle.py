@@ -139,6 +139,54 @@ def stage_six(inventory: dict, stash: Path, payload: Path) -> dict:
     return {"rigs": entries}
 
 
+def stage_all(inventory: dict, stash: Path, payload: Path,
+              withdrawn: "tuple[str, ...]" = ()) -> dict:
+    """全部准入动作暂存为多动作索引（P8.4 精简候选）；withdrawn 键从
+    索引移除（该动作由保留的 PNG 顶上），其余逐文件哈希校验入包。"""
+    entries = []
+    for key in sorted(inventory["actions"]):
+        row = inventory["actions"][key]
+        if key in withdrawn or row["status"] != "accepted":
+            continue  # rejected/deferred/keep-png 无 rig 配置，走保留 PNG
+        path = stash / row["config"]
+        if sha(path) != row["config_sha"]:
+            raise ValueError(key)
+        cfg = read(path)
+        folder = payload / key
+        folder.mkdir(parents=True)
+        for name, expected in row["files"].items():
+            dest = folder / name
+            shutil.copyfile(path.parent / name, dest)
+            if sha(dest) != expected:
+                raise ValueError(dest)
+        entries.append(dict(clip=key, type=cfg["type"], animation=cfg["animation"],
+                            skeleton=key + "/" + cfg["skeleton"], atlas=key + "/" + cfg["atlas"],
+                            runtime="runtime", library="skeletal_pixels_v2.dll"))
+    return {"rigs": entries}
+
+
+def compute_monster_trim(inventory: dict, enabled_keys,
+                         withdrawn: "tuple[str, ...]" = ()):
+    """P8.4 裁图集：骨骼接管动作的独占 PNG（preview_only）。
+
+    返回 (trim: assets 相对路径集合, retained: {rel: sha}, report)。
+    未启用动作与 withdrawn（撤回恢复）动作的 PNG 全部保留；任何帧同时
+    出现在裁集与保留集（共享消费者）即阻断，不静默降级。"""
+    trim: set = set()
+    retained: dict = {}
+    for key, row in inventory["actions"].items():
+        if key in enabled_keys and key not in withdrawn:
+            trim.update(row["png"])
+        else:
+            retained.update(row["png"])
+    overlap = trim & retained.keys()
+    if overlap:
+        raise ValueError(f"shared frames staged for trim: {sorted(overlap)[:4]}")
+    report = dict(trim=sorted(trim), retained=retained,
+                  withdrawn=sorted(withdrawn))
+    return trim, retained, report
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("out", type=Path)

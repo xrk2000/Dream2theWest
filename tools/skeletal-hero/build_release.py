@@ -203,6 +203,8 @@ def prune_bands(manifest, paper, actions, trimmed):
         owned.update(band["path"] for band in (info.get("bands") or {}).values())
     clips = manifest["clips"]
     for name, clip in list(clips.items()):
+        if not name.startswith(("wukong/", "tangseng/")):
+            continue  # 怪物 clips 由 compute_monster_trim 的保留口径负责
         paths = set(clip["frames"])
         if not paths.intersection(trimmed):
             continue
@@ -217,11 +219,20 @@ def cmd_build(args):
     variant = args.variant
     if variant not in ("full", "slim"):
         raise SystemExit("unknown variant")
-    if bool(args.tang) != bool(args.trial) or (args.tang and (variant != "slim" or args.withdraw)):
-        raise SystemExit("Dual slim requires --tang and --trial without withdrawals")
+    if bool(args.tang) != bool(args.trial) or (
+            args.tang and (variant != "slim"
+                           or any(not w.startswith("monster/")
+                                  for w in args.withdraw or ()))):
+        raise SystemExit("Dual slim requires --tang and --trial; hero withdrawals unsupported")
     if args.six and not args.tang:
         raise SystemExit("--six requires dual hero trial")
+    if args.monster_trim and (not args.tang or args.six):
+        raise SystemExit("--monster-trim requires dual slim without --six")
     withdrawn = tuple(args.withdraw or ())
+    hero_withdrawn = tuple(w for w in withdrawn if not w.startswith("monster/"))
+    monster_withdrawn = tuple(w for w in withdrawn if w.startswith("monster/"))
+    if args.tang and hero_withdrawn:
+        raise SystemExit("Dual slim supports monster withdrawals only")
     approval_hash = None
     if variant == "full":
         actions = ()
@@ -260,6 +271,7 @@ def cmd_build(args):
 def _build(args, variant, actions, withdrawn, approval_hash,
            version, work, dist, export_dir):
     from approval import require  # 构建后复核审批未漂移（与 cmd_build 前置校验同源）
+    monster_withdrawn = tuple(w for w in withdrawn if w.startswith("monster/"))
 
     # 怪物 payload（与试点包同源）
     dll = STASH / "skeletal_pixels_v2.dll"
@@ -272,11 +284,17 @@ def _build(args, variant, actions, withdrawn, approval_hash,
         raise ValueError("Unapproved monster configuration")
     config.update(runtime="runtime", library="skeletal_pixels_v2.dll")
     shutil.copy2(dll, payload)
+    inventory = None
+    production = STASH / "monster-pilot/production/manifest.json"
     if args.six:
         from tools.monster_bundle import inspect_manifest, stage_six
-        production = STASH / "monster-pilot/production/manifest.json"
         inventory = inspect_manifest(production, STASH)
         config = stage_six(inventory, STASH, payload)
+    elif args.monster_trim:
+        from tools.monster_bundle import (compute_monster_trim, inspect_manifest,
+                                          stage_all)
+        inventory = inspect_manifest(production, STASH)
+        config = stage_all(inventory, STASH, payload, monster_withdrawn)
     else:
         for ext in ("json", "atlas", "png"):
             shutil.copy2(LAYERS / f"monster6_hit2.{ext}", payload)
@@ -318,6 +336,26 @@ def _build(args, variant, actions, withdrawn, approval_hash,
             entry.update(logical_frames=len(entry["frames"]), frames=[],
                          renderer="skeletal")
         prune_bands(manifest, load_paperdoll(), actions, trim_rel)
+        monster_index = None
+        if args.monster_trim:
+            from tools.monster_bundle import compute_monster_trim
+            enabled = {k for k, v in inventory["actions"].items()
+                       if v["status"] == "accepted"}
+            m_trim, m_retained, m_report = compute_monster_trim(
+                inventory, enabled, monster_withdrawn)
+            trim_rel |= m_trim
+            for name in enabled:
+                if name in monster_withdrawn:
+                    continue  # 撤回动作保留 PNG（恢复旧图，其余不动）
+                entry = manifest["clips"][name]
+                entry.update(logical_frames=len(entry["frames"]), frames=[],
+                             renderer="skeletal")
+            monster_index = sorted(set(config["rigs"][i]["clip"]
+                                       for i in range(len(config["rigs"]))))
+            m_report["retained_count"] = len(m_retained)
+            m_report["logical"] = {name: manifest["clips"][name]["logical_frames"]
+                                   for name in enabled
+                                   if name not in monster_withdrawn}
         shutil.copytree(ROOT / "assets", assets, ignore=lambda folder, names: [
             n for n in names if (Path(folder) / n).relative_to(
                 ROOT / "assets").as_posix() in trim_rel])
@@ -346,6 +384,10 @@ def _build(args, variant, actions, withdrawn, approval_hash,
     if args.six:
         meta["monster_trial"] = [entry["clip"] for entry in config["rigs"]]
         meta["monster_inventory"] = inventory["fingerprint"]
+    if args.monster_trim:
+        meta["monster_index"] = monster_index
+        meta["monster_trim"] = m_report
+        meta["monster_inventory"] = inventory["fingerprint"]
     meta["dirty"] = bool(subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT,
         capture_output=True, text=True).stdout.strip())
@@ -363,8 +405,9 @@ def _build(args, variant, actions, withdrawn, approval_hash,
             cmd.extend(["--add-data", f"{src};{dest}"])
     if variant != "full":
         sys.path.insert(0, str(ROOT))
-        from game.hero_release import validate
+        from game.hero_release import validate, validate_monster
         validate(work, actions)
+        validate_monster(work)
         for clip in manifest["clips"].values():
             for frame in clip["frames"]:
                 if not (assets / frame).is_file():
@@ -379,8 +422,9 @@ def _build(args, variant, actions, withdrawn, approval_hash,
                    args.candidate) != approval_hash:
             raise ValueError("Approval changed during build")
         sys.path.insert(0, str(ROOT))
-        from game.hero_release import validate
+        from game.hero_release import validate, validate_monster
         validate(app, actions)
+        validate_monster(app)
         if args.six and inspect_manifest(production, STASH) != inventory:
             raise ValueError("Monster inputs changed during build")
     src_set = files(ROOT / "assets") if variant == "full" else \
@@ -416,6 +460,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("check", "build"))
     p.add_argument("--six", action="store_true", help="P8 six-monster-action trial, retain PNGs")
+    p.add_argument("--monster-trim", action="store_true",
+                   help="P8.4 slim candidate: all approved monster rigs + trim their PNGs")
     p.add_argument("--tang", type=Path, help="Tang source build for dual slim")
     p.add_argument("--trial", type=Path, help="Tang check directory containing bundle")
     p.add_argument("--variant", default="slim")
