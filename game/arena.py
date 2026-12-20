@@ -331,7 +331,7 @@ class ArenaWorld:
         if e.type != pygame.KEYDOWN:
             return
         # 帮助界面中 P2 的攻击、跳跃、无双（GXP）分别对应小键盘 1、2、0，
-        # 技能键为 C/D/E/F。
+        # 技能键为 C、小键盘 4、E、F。
         if e.key == pygame.K_KP1:
             self.p2_attack = True
             self.p2.normal_attack()
@@ -341,17 +341,40 @@ class ArenaWorld:
             if self.p2.activate_gxp():
                 self._start_gxp_effect(self.p2)
                 return
-        # P2 的四个主动技能：C=水魔爆(4)、D=玄冰阵(1)、E=水幻影(2)、
+        # P2 的四个主动技能：C=水魔爆(4)、小键盘 4=玄冰阵(1)、E=水幻影(2)、
         # F=天降甘露(3)；小键盘 0 触发 GXP 无双技。
         # 括号里的数字对应角色技能栏槽位，与按键顺序无关。
+        # 玄冰阵原绑 D，与 P1 右移（K_d）同键双路由串触发（P8.7-C），
+        # 已改小键盘 4；帮助图 help.png 的"C/D/E/F"文案待素材更新。
         elif e.key == pygame.K_c:
             self.p2.cast_active(4)
-        elif e.key == pygame.K_d:
+        elif e.key == pygame.K_KP4:
             self.p2.cast_active(1)
         elif e.key == pygame.K_e:
             self.p2.cast_active(2)
         elif e.key == pygame.K_f:
             self.p2.cast_active(3)
+
+    def _apply_release_events(self, events) -> None:
+        """冻结窗口内也处理"松键"语义（P8.7-C：KEYUP 曾被冻结丢弃，致
+        P2 唐僧快速松键蓄力不释放）。KEYDOWN 的冻结丢弃语义保持不变。"""
+        for e in events:
+            if e.type != pygame.KEYUP:
+                continue
+            if e.key == pygame.K_LEFT:
+                self.p2_left = False
+            elif e.key == pygame.K_RIGHT:
+                self.p2_right = False
+            if e.key == pygame.K_KP1:
+                self.p2_attack = False
+            if e.key in (pygame.K_s, pygame.K_j, pygame.K_k, pygame.K_w):
+                self.p1.can_next = True
+            if e.key == pygame.K_j:
+                self.p1.request_tang_release()
+            if e.key in (pygame.K_KP1, pygame.K_KP2, pygame.K_UP, pygame.K_DOWN):
+                self.p2.can_next = True
+            if e.key == pygame.K_KP1:
+                self.p2.request_tang_release()
 
     def update(self, dt: float, keys, events) -> None:
         """固定 24 Hz 逻辑步进，与 ``World.update`` 保持一致。"""
@@ -383,9 +406,10 @@ class ArenaWorld:
             for eff in self.gxp_effects:
                 eff.update(dt)
             self.gxp_effects = [e for e in self.gxp_effects if not e.done]
+            self._apply_release_events(events)
             return
         p2_keys = P2Keys(keys, self.p2_left, self.p2_right, self.p2_attack)
-        for e in events:
+        for ei, e in enumerate(events):
             if e.type == pygame.KEYDOWN:
                 if e.key == pygame.K_LEFT:
                     self.p2_left = True
@@ -429,6 +453,9 @@ class ArenaWorld:
                 self.p1.tap_direction(1, self.time)
             self._p2_events(e)
             if self.freeze_timer > 0:
+                # 冻结丢弃后续 KEYDOWN（既有语义），但同批剩余 KEYUP 的
+                # 松键语义仍要处理（P8.7-C：曾致 P2 蓄力不释放）。
+                self._apply_release_events(events[ei + 1:])
                 return
         for fighter in (self.p1, self.p2):
             if getattr(fighter, "hit4_detonate_requested", False):

@@ -929,14 +929,18 @@ class Player:
         self.can_next = False
 
     def request_tang_release(self) -> None:
-        """hit2 冻结期间松开 J 键：等价于 ``body.play()``（只置标记）。
+        """松开攻击键：等价于 ``body.play()``（只置标记）。
 
         按键抬起只恢复动作播放，f2 的结算脚本要等**下一帧**的帧事件才执行
-        （方案 §4.4 / R1-08）。
+        （方案 §4.4 / R1-08）。hit1（起手）阶段也要接收：竞技场事件循环
+        先于身体更新，1 tick 快速松键的 KEYUP 到达时动作还叫 hit1，切
+        hit2 冻结发生在同拍稍后的更新里（P8.7-C 病理）；此处先记
+        pending——若随后进入 hit2 冻结则由 _update_body 的分支消费，
+        若未进入（纯快速点按=普攻）则动作结束时由既有 reset 清掉。
         """
-        if not (self.frame_action.name == "hit2" and self.frame_action._frozen):
-            return
-        if self.state != "skill" or self.frame_action.finished:
+        if not (self.frame_action.name in ("hit1", "hit2")
+                and self.state in ("attack", "skill")
+                and not self.frame_action.finished):
             return
         self._tang_release_pending = True
 
