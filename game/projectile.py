@@ -320,10 +320,11 @@ class Projectile:
                 if draw_column(surface, self.anim.frame_index + 1, self._flipped,
                                self.x - camera_x, self.y):
                     return
-            if (self.clip_name == "bullet_role2_1" and self.owner == "player"
-                    and self.native_art):
+            if (self.clip_name in ("bullet_role2_1", "bullet_role2_2")
+                    and self.owner == "player" and self.native_art):
                 from .bullet_effect import draw_bullet
-                if draw_bullet(surface, self._flipped, self.x - camera_x,
+                if draw_bullet(surface, self.clip_name, self._flipped,
+                               self.x - camera_x,
                                self.y, self.art_scale[0], self.art_scale[1]):
                     return
             img = self.anim.frame

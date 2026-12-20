@@ -1,8 +1,11 @@
-"""Optional SWF crop for Tang's basic bolt (bullet_role2_1, symbol 611).
+"""Optional SWF crops for Tang's bolts (single-frame projectiles).
 
 Projectile owns motion and timing; this module only replaces the single
-frame blit. Independent switch: ZMXY_BULLET_ROLE2_1 (never reuse the
-column/round switches or their pinned hashes).
+frame blit. Each clip keeps its own switch and pinned manifest hash —
+never reuse another clip's switch, folder or digest:
+
+- bullet_role2_1 (symbol 611): ZMXY_BULLET_ROLE2_1
+- bullet_role2_2 (symbol 608): ZMXY_BULLET_ROLE2_2
 """
 from functools import lru_cache
 import hashlib
@@ -13,16 +16,25 @@ from pathlib import Path
 import pygame
 
 
-# Role_v7 symbol 611, 1 frame. Pin manifest and texture digests together.
-_MANIFEST = "afe0358ef0b9005c155cc37c2022d9b5f6d2e36c79cfc928a157e762512f15f6"
+# Role_v7 clip manifests: symbol → (switch env var, meta.json sha256).
+_SPECS = {
+    "bullet_role2_1": (
+        "ZMXY_BULLET_ROLE2_1",
+        "afe0358ef0b9005c155cc37c2022d9b5f6d2e36c79cfc928a157e762512f15f6",
+    ),
+    "bullet_role2_2": (
+        "ZMXY_BULLET_ROLE2_2",
+        "c12b5d1581a2a1872d537a7e81f48144d6f59e16226fa1a75c48e4f439a7ff66",
+    ),
+}
 
 
-@lru_cache(maxsize=2)
-def _load(folder):
+@lru_cache(maxsize=4)
+def _load(folder, manifest):
     try:
         root = Path(folder)
         raw = (root / "meta.json").read_bytes()
-        if hashlib.sha256(raw).hexdigest() != _MANIFEST:
+        if hashlib.sha256(raw).hexdigest() != manifest:
             return {}
         item = json.loads(raw)["1"]
         if item["png"] is None:
@@ -38,10 +50,10 @@ def _load(folder):
         return {}
 
 
-@lru_cache(maxsize=8)
-def _scaled(folder, sx, sy):
+@lru_cache(maxsize=16)
+def _scaled(folder, manifest, sx, sy):
     """Scale then flip, exactly like the legacy native_art branch order."""
-    entry = _load(folder)
+    entry = _load(folder, manifest)
     if not entry:
         return {}
     img, (px, py) = entry
@@ -53,11 +65,15 @@ def _scaled(folder, sx, sy):
             "pivot": (px * sx, py * sy)}
 
 
-def draw_bullet(surface, flipped, x, y, sx, sy):
-    folder = os.environ.get("ZMXY_BULLET_ROLE2_1")
+def draw_bullet(surface, clip_name, flipped, x, y, sx, sy):
+    spec = _SPECS.get(clip_name)
+    if spec is None:
+        return False
+    name, manifest = spec
+    folder = os.environ.get(name)
     if not folder:
         return False
-    art = _scaled(folder, sx, sy)
+    art = _scaled(folder, manifest, sx, sy)
     if not art:
         return False
     img = art["right" if flipped else "left"]
