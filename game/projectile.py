@@ -327,6 +327,13 @@ class Projectile:
                                self.x - camera_x,
                                self.y, self.art_scale[0], self.art_scale[1]):
                     return
+            if (self.clip_name == "bullet_role2_3" and self.owner == "player"
+                    and self.native_art):
+                from .aoe_effect import draw_aoe
+                if draw_aoe(surface, self.anim.frame_index + 1,
+                            self._flipped, self.x - camera_x,
+                            self.y, self.art_scale[0], self.art_scale[1]):
+                    return
             img = self.anim.frame
             sx, sy = self.art_scale
             if self.native_art:
