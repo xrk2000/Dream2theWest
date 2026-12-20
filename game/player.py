@@ -1900,6 +1900,15 @@ class Player:
             clip = shadow.anim.clip
             img = shadow.anim.frame
             off_x, off_y = tang.shadow_body_offset(shadow.action)
+            if shadow.action in ("", "hit3"):
+                from .shadow_effect import draw_shadow_clip
+                if draw_shadow_clip(surface, shadow.clip_name,
+                                    shadow.anim.frame_index + 1,
+                                    shadow.facing > 0,
+                                    shadow.x - shadow.facing * off_x,
+                                    tang.shadow_root_y(shadow) + off_y,
+                                    camera_x):
+                    continue
             ax = clip.anchor_x
             if shadow.facing > 0:
                 img = pygame.transform.flip(img, True, False)
