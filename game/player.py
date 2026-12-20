@@ -1900,7 +1900,7 @@ class Player:
             clip = shadow.anim.clip
             img = shadow.anim.frame
             off_x, off_y = tang.shadow_body_offset(shadow.action)
-            if shadow.action in ("", "hit3"):
+            if shadow.action in ("", "hit3", "hit5"):
                 from .shadow_effect import draw_shadow_clip
                 if draw_shadow_clip(surface, shadow.clip_name,
                                     shadow.anim.frame_index + 1,

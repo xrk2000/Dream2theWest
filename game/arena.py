@@ -500,6 +500,13 @@ class ArenaWorld:
         for f in self.fx:
             clip = f["clip"]
             idx = min(len(clip.frames) - 1, int(f["t"] * clip.fps))
+            if f["name"] == "cure":
+                from .cure_effect import draw_cure
+                sx, sy = fx_scale_pair(f.get("scale", 1.0))
+                if draw_cure(surface, idx + 1,
+                             bool(f.get("flip", f["facing"] > 0)),
+                             f["x"], f["y"], 0.0, sx, sy):
+                    continue
             img = clip.frames[idx]
             sx, sy = fx_scale_pair(f.get("scale", 1.0))
             ax = clip.anchor_x * sx

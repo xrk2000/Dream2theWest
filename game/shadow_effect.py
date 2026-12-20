@@ -6,7 +6,7 @@ and pinned manifest hash:
 
 - shadow_walk  (symbol 1050): ZMXY_SHADOW_WALK   (C1, 16 frames)
 - shadow_hit3  (symbol 1081): ZMXY_SHADOW_HIT3   (C2, 50 frames)
-- shadow_hit5: reserved for C3 — do not reuse.
+- shadow_hit5  (symbol 1131): ZMXY_SHADOW_HIT5   (C3, 50 frames)
 """
 from functools import lru_cache
 import hashlib
@@ -26,6 +26,10 @@ _SPECS = {
     "shadow_hit3": (
         "ZMXY_SHADOW_HIT3",
         "53ab90b633fca7f44eb5a994ef7fe59b5540da47d95dde2a1e23104bcb33c384",
+    ),
+    "shadow_hit5": (
+        "ZMXY_SHADOW_HIT5",
+        "c4ff54fba2fba0dcd360d653fc4be710fd5b1144a0f1fed25055852f68e666bc",
     ),
 }
 
