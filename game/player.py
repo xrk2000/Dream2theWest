@@ -1939,8 +1939,16 @@ class Player:
         的思路处理：等比压扁后做蓝色乘算，并把结果缓存起来。
         """
         pose = self.round_mc_pose()
+        if pose is None:
+            return
+        if not hasattr(self, "_round_effect"):
+            from .round_effect import load_round_effect
+            self._round_effect = load_round_effect()
+        if self._round_effect.draw(surface, self.frame_action.frame,
+                                   self.round_mc_draw_origin(), pose, self.facing, camera_x):
+            return
         clip = self.assets.fx("round_mc")
-        if pose is None or clip is None:
+        if clip is None:
             return
         offset_x, offset_y, index = pose
         index = min(index, len(clip.frames) - 1)

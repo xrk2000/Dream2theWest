@@ -314,6 +314,18 @@ class Projectile:
     # ------------------------------------------------------------- 绘制
     def draw(self, surface: pygame.Surface, camera_x: float) -> None:
         if self.anim:
+            if (self.clip_name == "hit4_falldown" and self.owner == "player"
+                    and self.native_art and self.art_scale == (1.0, 1.0)):
+                from .column_effect import draw_column
+                if draw_column(surface, self.anim.frame_index + 1, self._flipped,
+                               self.x - camera_x, self.y):
+                    return
+            if (self.clip_name == "bullet_role2_1" and self.owner == "player"
+                    and self.native_art):
+                from .bullet_effect import draw_bullet
+                if draw_bullet(surface, self._flipped, self.x - camera_x,
+                               self.y, self.art_scale[0], self.art_scale[1]):
+                    return
             img = self.anim.frame
             sx, sy = self.art_scale
             if self.native_art:
