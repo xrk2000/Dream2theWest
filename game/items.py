@@ -24,7 +24,7 @@ ITEMS_PATH = DATA_DIR / "items.json"
 ITEMS: list[dict] = json.loads(ITEMS_PATH.read_text(encoding="utf-8"))
 
 SLOT_ORDER = ["zbfj", "zbwq", "zbsp", "zbfb"]
-MAX_BAG = 25
+MAX_BAG = 50  # 背包两页（每页 25 格，COLS*ROWS；分页见 backpack.PAGE）
 SLOT_NAMES = {"zbfj": "防具", "zbwq": "武器", "zbsp": "饰 品", "zbfb": "法 宝"}
 QUALITY_ORDER = ["粗糙", "普通", "优秀", "精良", "史诗", "传说"]
 QUALITY_COLORS = {

@@ -7,44 +7,19 @@ inside World.draw / Arena.draw fx loops. Single clip, own switch:
 - cure (symbol 702): ZMXY_FX_CURE   (34 frames; scales 1.0 and 1.6x GXP)
 """
 from functools import lru_cache
-import hashlib
-import json
 import os
-from pathlib import Path
 
 import pygame
 
+from .effect_registry import EFFECTS, load_frames
 
-# Role_v7 clip manifest: (switch env var, meta.json sha256).
-_CURE = (
-    "ZMXY_FX_CURE",
-    "951dd93f0a0d28a561a0305c06d79db6690c58ac5ec5a50b808d7913bb39f28f",
-)
+
+_CURE = EFFECTS["cure"]
 
 
 @lru_cache(maxsize=4)
 def _load(folder, manifest):
-    try:
-        root = Path(folder)
-        raw = (root / "meta.json").read_bytes()
-        if hashlib.sha256(raw).hexdigest() != manifest:
-            return {}
-        frames = {}
-        for key, item in json.loads(raw).items():
-            frame = int(key)
-            if item["png"] is None:
-                frames[frame] = None
-                continue
-            path = root / "attachments" / item["png"]
-            if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
-                return {}
-            image = pygame.image.load(str(path))
-            if pygame.display.get_surface() is not None:
-                image = image.convert_alpha()
-            frames[frame] = image, item["pivot"]
-        return frames
-    except (OSError, ValueError, pygame.error):
-        return {}
+    return load_frames(folder, manifest)
 
 
 @lru_cache(maxsize=128)

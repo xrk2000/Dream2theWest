@@ -8,46 +8,19 @@ never reuse another clip's switch, folder or digest:
 - bullet_role2_2 (symbol 608): ZMXY_BULLET_ROLE2_2
 """
 from functools import lru_cache
-import hashlib
-import json
 import os
-from pathlib import Path
 
 import pygame
 
+from .effect_registry import EFFECTS, load_frames
 
-# Role_v7 clip manifests: symbol → (switch env var, meta.json sha256).
-_SPECS = {
-    "bullet_role2_1": (
-        "ZMXY_BULLET_ROLE2_1",
-        "afe0358ef0b9005c155cc37c2022d9b5f6d2e36c79cfc928a157e762512f15f6",
-    ),
-    "bullet_role2_2": (
-        "ZMXY_BULLET_ROLE2_2",
-        "c12b5d1581a2a1872d537a7e81f48144d6f59e16226fa1a75c48e4f439a7ff66",
-    ),
-}
+
+_SPECS = {key: EFFECTS[key] for key in ('bullet_role2_1', 'bullet_role2_2')}
 
 
 @lru_cache(maxsize=4)
 def _load(folder, manifest):
-    try:
-        root = Path(folder)
-        raw = (root / "meta.json").read_bytes()
-        if hashlib.sha256(raw).hexdigest() != manifest:
-            return {}
-        item = json.loads(raw)["1"]
-        if item["png"] is None:
-            return {}
-        path = root / "attachments" / item["png"]
-        if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
-            return {}
-        image = pygame.image.load(str(path))
-        if pygame.display.get_surface() is not None:
-            image = image.convert_alpha()
-        return image, item["pivot"]
-    except (OSError, ValueError, pygame.error):
-        return {}
+    return load_frames(folder, manifest).get(1, {})
 
 
 @lru_cache(maxsize=16)

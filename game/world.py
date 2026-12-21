@@ -18,7 +18,8 @@ from .enemies import MONSTER_STATS, Monster, MonsterBullet
 from .player import Player
 from .gxp_fx import GxpEffect
 from .hud import RoleInfoHud
-from .items import MAX_BAG, drop_icon, random_drop, refresh_hou_dong
+from .items import (MAX_BAG, BY_FILL, can_equip, drop_icon, random_drop,
+                    refresh_hou_dong)
 from .level import Level, SpawnSpec, Wall
 from .projectile import RIGHT_AUTHORED_FX, Projectile, fx_scale_pair
 from .sprites import DamageNumber, Drop, FloatingText, GogoHud, Spawner, Thorn, WaterStrip
@@ -134,6 +135,11 @@ class World:
         self.loot: list[dict] = []
         self.loot_uid = 0
         self._bag_full_msg_t = -10.0
+        # 作弊台（Ctrl+~ 弹窗输入 blacksheepwall）：由 App 在 start_battle
+        # 时写入；True = 装备掉落必掉（falls 随机一件），本次运行每场生效。
+        self.cheat_loot = False
+        # 作弊台二级开关：掉落限本职业（can_equip 匹配，无 class 的通用件放行）。
+        self.cheat_class_only = False
         self.spawners: list[Spawner] = []
         self.fx: list[dict] = []
         self.time = 0.0
@@ -581,10 +587,14 @@ class World:
             rect = target.hit_rect.inflate(80, 60)
             fx_x, fx_y = target.x, target.y - 45
         elif key == "hit10-2":
-            rect = pygame.Rect(round(player.x - 180), round(player.y - 360), 360, 380)
+            # 兜底盒加宽（原 360×380）：抓取落空时落地停顿期间怪容易
+            # 走出旧范围致二三段全空（实战反馈"敌人逃脱"）。
+            rect = pygame.Rect(round(player.x - 220), round(player.y - 380),
+                               440, 420)
             fx_x, fx_y = player.x, player.y - 45
         else:
-            rect = pygame.Rect(round(player.x - 120), round(player.y - 240), 240, 260)
+            rect = pygame.Rect(round(player.x - 150), round(player.y - 260),
+                               300, 300)
             fx_x, fx_y = player.x, player.y - 45
         if key == "hit10-2":
             self.shake = max(self.shake, 0.25)
@@ -609,6 +619,28 @@ class World:
                          else "Role1_hit10_3" if key == "hit10-3"
                          else "Role1_hit10_2", 0.7)
 
+    def hit10_slash_tick(self, player: Player, index: int) -> None:
+        """火魔斩空中连斩段（f15/23/31/39）：对被抓目标的小额物理伤害。
+
+        用户设计口径：空中连斩必须持续命中让怪保持受击僵直，否则怪物
+        在演出窗口里失控。每段独立 stage 键（5000+serial*10+index），
+        与抓取/终结/落地三段的去重命名空间互不干扰。
+        """
+        target = player.hit10_target
+        if target is None or target.dead or target.removed:
+            return
+        raw, expected = player.roll_damage(0.5)
+        hit = Hit(0.0, 0.0, mult=0.5, kind="physics", kb=(2, -3),
+                  hit_max=100,
+                  stage=5000 + player.hit10_serial * 10 + index)
+        rect = target.hit_rect.inflate(80, 60)
+        self.player_attack_hit(player, int(raw), hit=hit,
+                               attack_id=player.attack_id, rect=rect,
+                               base_power=expected)
+        self.add_effect("monster_hurt2", target.x, target.y - 45,
+                        player.facing, ttl=8 / 24)
+        self.assets.play("Role1_hit10_2", 0.5)
+
     def hit10_flush(self, player: Player) -> None:
         """第 47 帧：抓住目标则打第三段，落空则发出一发剑气子弹。"""
         player.last_hit = "hit10-3"
@@ -619,7 +651,7 @@ class World:
         raw, expected = player.roll_damage(1.0)
         b = Projectile(
             player.x, player.y - 45, 0.0, 0.0, raw, "player", "magic",
-            player.attack_id, "hit10_flush", radius=76, life=2 / 24,
+            player.attack_id, "hit10_flush", radius=96, life=2 / 24,
             stage=player.hit10_stage_id("hit10-3"), kb=(40, 25),
             base_power=expected,
             hit_max=100, interval=0, distance=None,
@@ -630,15 +662,20 @@ class World:
         self.assets.play("Role1_hit10_3", 0.7)
 
     def hit10_grab(self, player: Player) -> bool:
-        """抓取判定：取屏幕窗口内第一个可抓的怪物。
+        """抓取判定：屏幕窗口内**距离最近**的可抓怪物。
 
         横向用碰撞椭圆包围盒的屏幕坐标与 ``(20, 920)`` 比较，距离则用
-        *根坐标* 与 130 比较。早期实现误用世界坐标，导致 4-1 的 Boss
-        （x >= 1350）永远抓不到，整条空中终结技链条都空掉，目标因此
-        脱离连击（v2 #9）。
+        *根坐标* 与 **190** 比较（原 130：实战反馈"很容易让敌人逃脱"——
+        略远的怪按 O 抓空，落地停顿期间脱出二三段兜底范围整段落空；
+        放宽到 190 后抓取成功率显著提升，抓住即全链锁定必中）。
+        多怪取最近而非遍历序第一个，避免"抓远漏近"。
+        早期实现误用世界坐标，导致 4-1 的 Boss（x >= 1350）永远抓不到，
+        整条空中终结技链条都空掉，目标因此脱离连击（v2 #9）。
         """
         import math as _math
         cam = self.camera_x
+        best = None
+        best_dist = 190.0
         for m in self.monsters:
             if m.dead or m.removed:
                 continue
@@ -647,15 +684,18 @@ class World:
                 continue
             dx = m.x - player.x
             dy = m._root_y() - player.root_y
-            if _math.hypot(dx, dy) > 130:
+            dist = _math.hypot(dx, dy)
+            if dist >= best_dist:
                 continue
-            self.hit10_stage(player, "hit10-1", target=m)
-            player.x, player.y = m.x, m.y
-            player.last_hit = "hit10-1"
-            player.timers = 40
-            player.hit10_target = m
-            return True
-        return False
+            best, best_dist = m, dist
+        if best is None:
+            return False
+        self.hit10_stage(player, "hit10-1", target=best)
+        player.x, player.y = best.x, best.y
+        player.last_hit = "hit10-1"
+        player.timers = 40
+        player.hit10_target = best
+        return True
 
     def hit10_land(self, player: Player) -> None:
         if player.last_hit == "hit10-2":
@@ -967,11 +1007,30 @@ class World:
             else:
                 falls = ["dhqf"]
                 chance = 1.0
-        if not falls or self.rng.random() >= chance:
+        if not falls:
             return
+        # 关卡 BOSS 死亡必掉一件（实测回执：6000 血蝙蝠洞打完 75% 概率
+        # 空手，体验落差）；非 BOSS 维持原概率。作弊必掉仍照常覆盖。
+        if not getattr(self, "cheat_loot", False) \
+                and not getattr(monster, "level_boss", False) \
+                and self.rng.random() >= chance:
+            return
+        # 作弊台二级开关（限本职业）：在 falls 表层先筛——保留"组内含
+        # 本职业/通用件"的 fill（如禺狨王表 dsyj=战士件、dsqz=法师件，
+        # 各职业玩家筛后都有匹配项）。整表异职业则保持原表，roll 后
+        # 校验不匹配即不掉（表里没有玩家的装备）。
+        if getattr(self, "cheat_class_only", False):
+            good = [f for f in falls
+                    if any(can_equip(it, self.player.hero)
+                           for it in BY_FILL.get(f, []))]
+            if good:
+                falls = good
         fill = self.rng.choice(falls)
         self.loot_uid += 1
         item = random_drop(fill, self.player.hero, uid=self.loot_uid)
+        if item is not None and getattr(self, "cheat_class_only", False) \
+                and not can_equip(item, self.player.hero):
+            item = None
         if item:
             # 掉落物横向限制在可见区域内（世界坐标 x 50..890）。
             dx = max(self.camera_x + 50, min(self.camera_x + 890, monster.x))

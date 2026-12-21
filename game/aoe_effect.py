@@ -6,41 +6,19 @@ blit. Independent switch: ZMXY_BULLET_ROLE2_3 (never reuse the round /
 column / bolt switches or their pinned hashes).
 """
 from functools import lru_cache
-import hashlib
-import json
 import os
-from pathlib import Path
 
 import pygame
 
+from .effect_registry import EFFECTS, load_frames
 
-# Role_v7 symbol 604, 46 frames. Pin manifest and texture digests together.
-_MANIFEST = "be91e8720bacafc5ecb76f121a88ada66134877069667efebc194f9c239fff1f"
+
+_SWITCH, _MANIFEST = EFFECTS["bullet_role2_3"]
 
 
 @lru_cache(maxsize=2)
 def _load(folder):
-    try:
-        root = Path(folder)
-        raw = (root / "meta.json").read_bytes()
-        if hashlib.sha256(raw).hexdigest() != _MANIFEST:
-            return {}
-        frames = {}
-        for key, item in json.loads(raw).items():
-            frame = int(key)
-            if item["png"] is None:
-                frames[frame] = None
-                continue
-            path = root / "attachments" / item["png"]
-            if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
-                return {}
-            image = pygame.image.load(str(path))
-            if pygame.display.get_surface() is not None:
-                image = image.convert_alpha()
-            frames[frame] = image, item["pivot"]
-        return frames
-    except (OSError, ValueError, pygame.error):
-        return {}
+    return load_frames(folder, _MANIFEST)
 
 
 @lru_cache(maxsize=256)
@@ -60,7 +38,7 @@ def _scaled(folder, frame, sx, sy):
 
 
 def draw_aoe(surface, frame, flipped, x, y, sx, sy):
-    folder = os.environ.get("ZMXY_BULLET_ROLE2_3")
+    folder = os.environ.get(_SWITCH)
     if not folder:
         return False
     art = _scaled(folder, frame, sx, sy)

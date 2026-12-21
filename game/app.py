@@ -70,6 +70,17 @@ class GameApp:
             flags |= pygame.FULLSCREEN
         self.screen = pygame.display.set_mode((WIDTH, HEIGHT), flags)
         pygame.display.set_caption(TITLE)
+        # 启动即解除窗口与系统输入法的关联（Windows）：游戏没有中文输入
+        # 需求，避免打开游戏就是中文态、按键弹出候选框；英文按键直进
+        # TEXTINPUT（作弊台不受影响）。失败（headless/非 Windows）静默跳过。
+        if not headless and sys.platform == "win32":
+            try:
+                import ctypes
+                hwnd = pygame.display.get_wm_info().get("window")
+                if hwnd:
+                    ctypes.windll.imm32.ImmAssociateContext(hwnd, None)
+            except Exception:
+                pass
         self.clock = pygame.time.Clock()
         pilot = None
         if skeletal_pilot_path is not None:
@@ -213,6 +224,13 @@ class GameApp:
         # 仅用鼠标操作时不显示键盘焦点框；
         # 只有用 WASD 或方向键导航后才出现。
         self.result_keyboard_focus = False
+        # 作弊台（测试辅助）：Ctrl+~ 唤出输入弹窗；cheat_loot 进程内持久，
+        # 不写存档，start_battle 时传给 World（本次运行每场战斗生效）。
+        self.cheat_loot = False
+        self.cheat_class_only = False
+        self.cheat_box_active = False
+        self.cheat_text = ""
+        self.cheat_msg = ""
         # 场景切换后的第一帧要吃掉鼠标点击（失败面板/按钮不穿透，T15 A-11）
         self._pointer_locked = False
         self.map_sel = 0
@@ -289,6 +307,12 @@ class GameApp:
                 self.save_data["inventory"] = inventory
         self.battle = World(self.assets, level, saved_player, inventory=inventory,
                             soul_data=self.save_data)
+        # 作弊台（本次运行生效）：新开的每场战斗都继承掉落作弊标记。
+        self.battle.cheat_loot = bool(self.cheat_loot)
+        if self.battle.player.hero == "tangseng":
+            from .effect_registry import preload_tang_effects
+            preload_tang_effects()
+        self.battle.cheat_class_only = bool(self.cheat_class_only)
         if self.warp is not None:
             self.battle.player.x = self.warp
             self.battle.player.y = level.ground_y
@@ -378,6 +402,8 @@ class GameApp:
     def start_arena(self) -> None:
         self._exit_map()
         self.arena = ArenaWorld(self.assets)
+        from .effect_registry import preload_tang_effects
+        preload_tang_effects()
         self.battle = None
         self.skill_page = None
         self.state = "arena"
@@ -763,11 +789,61 @@ class GameApp:
                     pygame.display.toggle_fullscreen()
                 except pygame.error:
                     pass
+        # 作弊弹窗：事件在 stage 分发之前拦截（激活时吞掉，防误操作）。
+        if self._cheat_handle(events):
+            return
         if self.state != "battle":
             self.title_msg_t = max(0.0, self.title_msg_t - dt)
             if self.title_msg_t <= 0:
                 self.title_msg = ""
         self.current_stage.update(dt, keys, events)
+
+    def _cheat_handle(self, events) -> bool:
+        """Ctrl+~ 唤出作弊输入弹窗；返回 True 表示本帧事件已被弹窗消费。"""
+        if not self.cheat_box_active:
+            for event in events:
+                if (event.type == pygame.KEYDOWN and event.key == pygame.K_BACKQUOTE
+                        and event.mod & pygame.KMOD_CTRL):
+                    self.cheat_box_active = True
+                    self.cheat_text = ""
+                    self.cheat_msg = "作弊码：blacksheepwall=必掉 / myclassonly=限本职业"
+                    pygame.key.start_text_input()
+                    return True
+            return False
+        consumed = False
+        for event in events:
+            if event.type == pygame.TEXTINPUT:
+                self.cheat_text += str(event.text)[:32]
+                consumed = True
+            elif event.type == pygame.KEYDOWN:
+                consumed = True
+                if event.key in (pygame.K_ESCAPE, pygame.K_BACKQUOTE):
+                    self._cheat_close()
+                elif event.key == pygame.K_BACKSPACE:
+                    self.cheat_text = self.cheat_text[:-1]
+                elif event.key == pygame.K_RETURN:
+                    self._cheat_submit()
+        return consumed
+
+    def _cheat_submit(self) -> None:
+        code = self.cheat_text.strip().lower()
+        table = {"blacksheepwall": "100% 装备掉落",
+                 "myclassonly": "掉落限本职业"}
+        if code in table:
+            if code == "blacksheepwall":
+                self.cheat_loot = True
+            elif code == "myclassonly":
+                self.cheat_class_only = True
+            self.cheat_msg = f"已启用：{table[code]}（本次运行）"
+            # 生效即关：不留窗挡画面；未知码保留弹窗供修改重试。
+            self._cheat_close()
+        else:
+            self.cheat_msg = "未知作弊码，可用：blacksheepwall / myclassonly"
+
+    def _cheat_close(self) -> None:
+        self.cheat_box_active = False
+        self.cheat_text = ""
+        pygame.key.stop_text_input()
 
     def _quit(self) -> None:
         if self.battle is not None:
@@ -825,6 +901,10 @@ class GameApp:
     def draw(self) -> None:
         self.screen.fill((0, 0, 0))
         self.current_stage.draw(self.screen)
+        if self.cheat_box_active:
+            from .ui import draw_cheat_box
+            draw_cheat_box(self.screen, self.assets, self.cheat_text,
+                           self.cheat_msg)
 
     # ------------------------------------------------------------------ 主循环
     # P6.1 固定输入调度：--demo 混战表（与 run_headless 同一张）与

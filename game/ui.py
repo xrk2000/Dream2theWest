@@ -626,6 +626,36 @@ def draw_ending(surface: pygame.Surface, assets: Assets, hero: str = "wukong") -
 
 
 # ---------------------------------------------------------------- 竞技场状态栏
+def draw_cheat_box(surface: pygame.Surface, assets, text: str, msg: str) -> None:
+    """作弊码输入弹窗（Ctrl+~ 唤出）：纯代码绘制，零素材依赖。
+
+    布局：屏幕居中 360x110 深色圆角面板，1 px 金色描边；
+    首行 = "作弊码: " + 输入内容 + 光标（下划线，0.5 s 闪烁）；
+    次行 = 结果/提示消息；底行 = 操作提示。
+    """
+    import time
+    w, h = 360, 110
+    rect = pygame.Rect(0, 0, w, h)
+    rect.center = (surface.get_width() // 2, surface.get_height() // 2)
+    dim = pygame.Surface((surface.get_width(), surface.get_height()),
+                         pygame.SRCALPHA)
+    dim.fill((0, 0, 0, 120))
+    surface.blit(dim, (0, 0))
+    pygame.draw.rect(surface, (28, 26, 22), rect, border_radius=8)
+    pygame.draw.rect(surface, (212, 175, 55), rect, 1, border_radius=8)
+    draw_text(surface, assets.font(16, bold=True), "作 弊 台", rect.midtop,
+              COLOR_GOLD, anchor="midtop")
+    cursor = "_" if int(time.time() * 2) % 2 == 0 else " "
+    shown = (text + cursor)[:24]
+    draw_text(surface, assets.font(16, system=True), f"> {shown}",
+              (rect.x + 24, rect.y + 40), COLOR_WHITE)
+    draw_text(surface, assets.font(13, system=True), msg,
+              (rect.x + 24, rect.y + 64), (255, 220, 120))
+    draw_text(surface, assets.font(12, system=True),
+              "Enter 提交   Esc/` 关闭", rect.midbottom,
+              (170, 170, 170), anchor="midbottom")
+
+
 def draw_arena_hud(surface: pygame.Surface, assets: Assets, arena) -> None:
     for player, x, name in ((arena.p1, 16, "1P 悟空"), (arena.p2, WIDTH - 336, "2P 唐僧")):
         panel = pygame.Surface((320, 70), pygame.SRCALPHA)

@@ -212,6 +212,8 @@ class Player:
         self.hit10_hold = 0       # 火魔斩第 2 段的 13 帧落地停顿
         self.hit10_serial = 0     # 每次火魔斩的伤害实体命名空间
         self.hit10_target = None  # 当前被抓住的怪物
+        self.hit10_flushed = False  # 第 47 帧终结段是否已结算（防重）
+        self.hit10_landed = False   # 落地段是否已结算（防重）
         self.last_hit = ""
         self.base_power_hit = 0.0
         self.combo = 0
@@ -458,6 +460,8 @@ class Player:
         self.queued_attack = False
         self.round_active = False
         self.hit10_hold = 0
+        self.hit10_flushed = False
+        self.hit10_landed = False
         self._release_hit10_target()
         self.last_hit = name
         self.vx = 0.0
@@ -631,7 +635,11 @@ class Player:
                 world.spawn_tang_bullet(self, spec)
             elif op == "spawn_bullet" and world is not None:
                 if str(e.get("name")) == "hit10Flush":
-                    world.hit10_flush(self)
+                    # 第 47 帧终结段：一次性标记防重（hold 补偿可能已在
+                    # 落地停顿结束时补触发过）。
+                    if not self.hit10_flushed:
+                        self.hit10_flushed = True
+                        world.hit10_flush(self)
                 else:
                     spec = dict(e)
                     adef = self.frame_action.action
@@ -657,8 +665,11 @@ class Player:
                 # 落地后的第一帧进入第二段伤害并冻结身体；
                 # 该段固定持续 13 帧，随后强制把身体推进到第 70 帧，
                 # 第 70 帧起继续正常的收招与落地流程。
-                if (self.on_ground and self.last_hit != "hit10-2"
+                # 落地段防重用一次性标记（last_hit 会被终结段/兜底路径
+                # 相互覆盖，J 单的重复结算即由此而来）。
+                if (self.on_ground and not self.hit10_landed
                         and self.hit10_hold == 0):
+                    self.hit10_landed = True
                     world.hit10_land(self)
                     self.last_hit = "hit10-2"
                     self.vx = 0.0
@@ -668,7 +679,8 @@ class Player:
                         0.0, (self.frame_action.frame - 1) / 24.0)
             elif op == "hit10_finish" and world is not None:
                 self.vx = 0.0  # 第 70 帧转静态：水平速度清零
-                if self.last_hit != "hit10-2":
+                if not self.hit10_landed:
+                    self.hit10_landed = True
                     world.hit10_land(self)
                 self.hit10_hold = 0
                 self.action_gravity = None
@@ -756,6 +768,13 @@ class Player:
                           gravity_scale=0.0)
             self._sync_hit10_target()
             if self.hit10_hold == 0:
+                if not self.hit10_flushed and world is not None:
+                    # 落地早于第 47 帧时，下面的 goto_frame(70) 会跳过
+                    # hit10Flush 帧事件——第三段（终结段）从未打出（实测
+                    # 只有第一段和落地段有伤害）。这里补触发一次；
+                    # 一次性标记保证 f47 已触发过时不重复结算。
+                    self.hit10_flushed = True
+                    world.hit10_flush(self)
                 self.frame_action.goto_frame(70)
                 self._drain_frame_events(
                     self.frame_action.take_events(), world, keys)
@@ -796,6 +815,14 @@ class Player:
             self.frame_action.advance()
             self.anim.time = max(0.0, (self.frame_action.frame - 1) / 24.0)
         self._drain_frame_events(self.frame_action.take_events(), world, keys)
+        # 火魔斩连斩段：抓取成功后的空中窗口（f15/23/31/39）每 8 帧对
+        # 被抓目标结算一小段物理伤害——怪物持续受击僵直被控在连斩里
+        # （用户设计口径：空中不能失控；观感对齐原版 44 帧连斩刀光）。
+        if (self.frame_action.name == "hit10" and world is not None
+                and self.hit10_target is not None
+                and self.frame_action.frame in (15, 23, 31, 39)):
+            world.hit10_slash_tick(
+                self, (self.frame_action.frame - 15) // 8)
         if self.state not in ("attack", "skill"):
             self._sync_camera_speed()
             return

@@ -88,6 +88,8 @@ def run(args: argparse.Namespace) -> None:
         # 发布包动作由内置英雄骨骼表接管：三个开发期骨骼开关（pilot 试点 /
         # monster 清单 / hero 显式指定）一律拒绝，避免与内置表争用或绕过
         # P4.4 进场守卫（如 slim 包 jump2 帧已裁空，pilot 撤回回退会崩）。
+        from game.effect_registry import configure_packaged_effects
+        configure_packaged_effects(Path(sys._MEIPASS))
         if args.skeletal_pilot is not None:
             raise SystemExit("发布包动作由内置英雄骨骼表接管，--skeletal-pilot 仅用于开发运行")
         release = Path(sys._MEIPASS) / "skeletal" / "monster.json"

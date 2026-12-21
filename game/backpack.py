@@ -21,7 +21,7 @@ from .constants import WIDTH
 from .player import hero_stats
 from .items import (MAX_BAG, appearance_id, bonuses, can_equip, exchange_catalog,
                     item_gongxun, item_icon, item_value, quality_color,
-                    roll_exchange, sell_price)
+                    quality_key, roll_exchange, sell_price)
 from .save import new_save, write_save
 from .skills import normalize, passive_bonus
 
@@ -34,6 +34,12 @@ CELL = 50
 GAP = 7
 PITCH = CELL + GAP
 COLS = ROWS = 5
+PAGE = COLS * ROWS                     # 每页 25 格；MAX_BAG=50 共两页
+MAX_PAGES = (MAX_BAG + PAGE - 1) // PAGE
+PAGE_TAB_RECTS = {                     # 页码按钮（equip 页签行右侧）
+    0: pygame.Rect(640, 87, 22, 24),
+    1: pygame.Rect(666, 87, 22, 24),
+}
 SLOT_POS = {
     "zbwq": (314.15, 159.35),
     "zbsp": (378.0, 159.35),
@@ -46,6 +52,7 @@ TAB_RECTS = {
 }
 CLOSE_RECT = pygame.Rect(771, 29, 40, 40)
 MENU_THREE = (87, 115)
+MENU_FOUR = (87, 153)      # equip 菜单第四项「出售同品质」为代码绘制
 MENU_ONE = (87, 41)
 SLOT_ORDER = ("zbwq", "zbfj", "zbsp", "zbfb")
 HERO_NAMES = {"wukong": "孙悟空", "tangseng": "唐僧"}
@@ -509,6 +516,10 @@ class Backpack:
         self.msg_t = 0.0
         self.preview_t = 0.0
         self.keyboard_nav = False
+        # 「出售同品质」二次确认：(quality_key, slot)；换格/换页签取消。
+        self._sell_same_pending: tuple[str, int] | None = None
+        # 背包分页（equip 页，每页 PAGE 格）；全局索引 = page*PAGE + 页内格。
+        self.page = 0
         self.merit_items: list[dict] = []
         self.panel: pygame.Surface | None = None
         self._preview_gear_key: tuple | None = None
@@ -522,6 +533,7 @@ class Backpack:
             app.has_save = True
         self.back = back
         self.tab = "equip"
+        self.page = 0                 # 每次打开回到第 1 页
         self.hover = -1
         self.equip_hover: str | None = None
         self.menu_slot = -1
@@ -742,6 +754,8 @@ class Backpack:
         self._draw_halo(surface)
         self._draw_slots(surface)
         self._draw_grid(surface)
+        if self.tab == "equip":
+            self._draw_page_tabs(surface)
         self._draw_preview(surface)
         self._draw_menu(surface)
         self._draw_tooltip(surface)
@@ -850,11 +864,31 @@ class Backpack:
                 continue
             self._draw_item_icon(surface, item, round(x), round(y))
 
+    def _page_base(self) -> int:
+        """当前页的全局起始索引（页内格 + 它 = 背包全局索引）。"""
+        return self.page * PAGE
+
+    def _flip_page(self, delta: int) -> None:
+        """翻背包页（equip 页）；换页收起菜单与悬停，选中全局保持。"""
+        self.page = max(0, min(MAX_PAGES - 1, self.page + delta))
+        self.menu_slot = -1
+        self.hover = -1
+
+    def _draw_page_tabs(self, surface) -> None:
+        """页码按钮「1」「2」：当前页金色，非当前页压暗。"""
+        for number, rect in PAGE_TAB_RECTS.items():
+            self._draw_gold_button(surface, rect, str(number + 1))
+            if number != self.page:
+                dim = pygame.Surface(rect.size, pygame.SRCALPHA)
+                dim.fill((0, 0, 0, 120))
+                surface.blit(dim, rect.topleft)
+
     def _draw_grid(self, surface) -> None:
         assets = self.app.assets
         items = self._items()
         selected = self._selected()
-        for i in range(MAX_BAG):
+        base = self._page_base()
+        for i in range(PAGE):                # 页内 25 格
             col, row = i % COLS, i // COLS
             x, y = GRID_X + col * PITCH, GRID_Y + row * PITCH
             cell = pygame.Rect(round(x), round(y), CELL, CELL)
@@ -862,11 +896,12 @@ class Backpack:
                 surface.blit(assets.image("ui/pack_cell.png"), cell.topleft)
             except (KeyError, FileNotFoundError):
                 pygame.draw.rect(surface, (30, 30, 30), cell)
-            if i < len(items) and items[i]:
-                self._draw_item_icon(surface, items[i], cell.x, cell.y)
-            if i == self.hover and self.keyboard_nav:
+            gi = base + i
+            if gi < len(items) and items[gi]:
+                self._draw_item_icon(surface, items[gi], cell.x, cell.y)
+            if gi == self.hover and self.keyboard_nav:
                 pygame.draw.rect(surface, (210, 210, 210), cell, 2)
-            if i == selected and self.keyboard_nav:
+            if gi == selected and self.keyboard_nav:
                 pygame.draw.rect(surface, (250, 210, 90), cell, 2)
 
     def _draw_preview(self, surface) -> None:
@@ -901,10 +936,10 @@ class Backpack:
 
     # ------------------------------------------------------------------ 菜单
     def _menu_pos(self) -> tuple[int, int]:
-        slot = self.menu_slot
-        col, row = slot % COLS, slot // COLS
+        local = self.menu_slot - self._page_base()   # 全局 → 页内格
+        col, row = local % COLS, local // COLS
         x, y = GRID_X + col * PITCH, GRID_Y + row * PITCH
-        w, h = MENU_ONE if self.tab == "merit" else MENU_THREE
+        w, h = MENU_ONE if self.tab == "merit" else MENU_FOUR
         mx = min(max(int(x + 25), PANEL_RECT.left), PANEL_RECT.right - w)
         my = min(max(int(y + 25), PANEL_RECT.top), PANEL_RECT.bottom - h)
         return mx, my
@@ -919,6 +954,8 @@ class Backpack:
             ("equip", pygame.Rect(mx + 3, my + 4, 77, 31)),
             ("give", pygame.Rect(mx + 3, my + 40, 77, 31)),
             ("sell", pygame.Rect(mx + 3, my + 78, 77, 31)),
+            # 第四项无贴图资产：代码绘制（见 _draw_menu）。
+            ("sell_same", pygame.Rect(mx + 3, my + 116, 77, 31)),
         ]
 
     def _menu_disabled(self, action: str) -> bool:
@@ -930,6 +967,24 @@ class Backpack:
                         and item.get("class") != HERO_CLASS.get(self._hero()))
         return False
 
+    def _draw_gold_button(self, surface, rect: pygame.Rect, label: str) -> None:
+        """仿 pack_threebtn.png 按钮样式的代码绘制：金色垂直渐变圆角底、
+        深棕描边、深棕粗体文字居中（与装备/赠送/出售三按钮观感一致）。
+        """
+        grad = pygame.Surface(rect.size, pygame.SRCALPHA)
+        top, bottom = (255, 222, 106), (227, 155, 23)
+        height = max(1, rect.height)
+        for row in range(rect.height):
+            t = row / (height - 1)
+            color = tuple(round(top[i] + (bottom[i] - top[i]) * t)
+                          for i in range(3)) + (255,)
+            pygame.draw.line(grad, color, (0, row), (rect.width, row))
+        surface.blit(grad, rect.topleft)
+        pygame.draw.rect(surface, (94, 62, 12), rect, 1, border_radius=6)
+        font = self.app.assets.font(14, bold=True, system=True)
+        text = font.render(label, True, (60, 35, 5))
+        surface.blit(text, text.get_rect(center=rect.center))
+
     def _draw_menu(self, surface) -> None:
         if self.menu_slot < 0 or self._item(self.menu_slot) is None:
             return
@@ -940,6 +995,14 @@ class Backpack:
         except (KeyError, FileNotFoundError):
             pygame.draw.rect(surface, (35, 35, 35), (mx, my, *(
                 MENU_ONE if self.tab == "merit" else MENU_THREE)), border_radius=6)
+        # 第四项「同品质售」没有贴图资产：代码绘制金色渐变按钮，
+        # 观感对齐 pack_threebtn.png 的三按钮（金底圆角 + 深棕粗体字）。
+        if self.tab == "equip":
+            label = "再按确认" if self._sell_same_pending and \
+                self._sell_same_pending[1] == self.menu_slot else "同品质售"
+            self._draw_gold_button(surface,
+                                   pygame.Rect(mx + 3, my + 116, 77, 31),
+                                   label)
         for action, rect in self._menu_buttons():
             disabled = self._menu_disabled(action)
             if disabled:
@@ -963,7 +1026,8 @@ class Backpack:
         item = self._item(self.hover)
         if item is None:
             return None
-        col, row = self.hover % COLS, self.hover // COLS
+        local = self.hover - self._page_base()
+        col, row = local % COLS, local // COLS
         return item, GRID_X + col * PITCH + 25, GRID_Y + row * PITCH + 28
 
     def _draw_tooltip(self, surface) -> None:
@@ -1072,11 +1136,19 @@ class Backpack:
     def handle_event(self, e: pygame.event.Event) -> bool:
         if e.type == pygame.KEYDOWN:
             self.keyboard_nav = True
-            if e.key == pygame.K_ESCAPE:
+            if e.key == pygame.K_ESCAPE or e.key == pygame.K_c:
+                # K_c：战斗中按 C 打开背包（BattleStage），背包内再按 C
+                # 关闭，形成开/关循环（Esc 关闭语义不变）。
                 self.close()
                 return True
             if e.key == pygame.K_TAB:
                 self._switch_tab("merit" if self.tab == "equip" else "equip")
+                return True
+            if e.key == pygame.K_PAGEUP:
+                self._flip_page(-1)
+                return True
+            if e.key == pygame.K_PAGEDOWN:
+                self._flip_page(1)
                 return True
             if e.key in (pygame.K_LEFT, pygame.K_RIGHT, pygame.K_UP, pygame.K_DOWN):
                 self._move_selection(e.key)
@@ -1089,6 +1161,9 @@ class Backpack:
                 return True
             if e.key == pygame.K_s and self.tab == "equip":
                 self._action_sell(self._selected())
+                return True
+            if e.key == pygame.K_a and self.tab == "equip":
+                self._action_sell_same(self._selected())
                 return True
             if e.key == pygame.K_g and self.tab == "equip":
                 self._action_give(self._selected())
@@ -1106,9 +1181,10 @@ class Backpack:
             self.menu_hover = ""
             if self.menu_slot >= 0:
                 mx, my = self._menu_pos()
-                mw, mh = MENU_ONE if self.tab == "merit" else MENU_THREE
+                mw, mh = MENU_ONE if self.tab == "merit" else MENU_FOUR
                 menu_rect = pygame.Rect(mx, my, mw, mh)
-                col, row = self.menu_slot % COLS, self.menu_slot // COLS
+                local = self.menu_slot - self._page_base()
+                col, row = local % COLS, local // COLS
                 cell_rect = pygame.Rect(round(GRID_X + col * PITCH),
                                         round(GRID_Y + row * PITCH), CELL, CELL)
                 if not menu_rect.collidepoint(e.pos) and not cell_rect.collidepoint(e.pos):
@@ -1119,6 +1195,13 @@ class Backpack:
                             self.menu_hover = action
                             break
             return True
+        # 鼠标滚轮（button 4=上 / 5=下）：equip 页翻背包页。
+        # 必须在「仅接受左键」的早退之前处理，否则滚轮事件被丢弃。
+        if e.type == pygame.MOUSEBUTTONDOWN and e.button in (4, 5):
+            if self.tab == "equip":
+                self._flip_page(-1 if e.button == 4 else 1)
+                return True
+            return False
         if e.type != pygame.MOUSEBUTTONDOWN or getattr(e, "button", 1) != 1:
             return False
         self.keyboard_nav = False
@@ -1130,6 +1213,12 @@ class Backpack:
             if rect.collidepoint(pos):
                 self._switch_tab(tab)
                 return True
+        # 页码按钮（equip 页）：切背包页。
+        if self.tab == "equip":
+            for number, rect in PAGE_TAB_RECTS.items():
+                if rect.collidepoint(pos):
+                    self._flip_page(number - self.page)
+                    return True
         self.equip_hover = self._hit_equip(pos)
         if self.menu_slot >= 0:
             for action, rect in self._menu_buttons():
@@ -1138,7 +1227,9 @@ class Backpack:
                         self._run_action(action)
                     return True
         if self.equip_hover:
+            # 点击已装备的装备：收起格子菜单并卸下到背包。
             self.menu_slot = -1
+            self._action_unequip(self.equip_hover)
             return True
         slot = self._hit_slot(pos)
         if slot >= 0:
@@ -1177,6 +1268,7 @@ class Backpack:
         self.menu_slot = -1
         self.hover = -1
         self.equip_hover = None
+        self._sell_same_pending = None
         self._set_selected(0)
 
     def _hit_equip(self, pos) -> str | None:
@@ -1197,7 +1289,8 @@ class Backpack:
         cx = GRID_X + col * PITCH
         cy = GRID_Y + row * PITCH
         if cx <= x < cx + CELL and cy <= y < cy + CELL:
-            return row * COLS + col
+            # 返回全局背包索引（页基址 + 页内格）。
+            return self._page_base() + row * COLS + col
         return -1
 
     def _run_action(self, action: str) -> None:
@@ -1208,6 +1301,8 @@ class Backpack:
             self._action_give(slot)
         elif action == "sell":
             self._action_sell(slot)
+        elif action == "sell_same":
+            self._action_sell_same(slot)
         elif action == "exchange":
             self._action_exchange(slot)
 
@@ -1241,6 +1336,28 @@ class Backpack:
         self._write()
         self._clear_msg()
 
+    def _action_unequip(self, slot_name: str) -> None:
+        """点击已装备的装备：卸下并放回背包（背包满时拒绝）。"""
+        if self.tab != "equip":
+            return
+        equipment = self._equipment()
+        item = equipment.get(slot_name)
+        if item is None:
+            return
+        inv = self._inv()
+        if len(inv) >= MAX_BAG:
+            self._msg("背包已满")
+            return
+        equipment.pop(slot_name)
+        inv.append(item)
+        self._set_selected(len(inv) - 1)
+        self.menu_slot = -1
+        self.hover = -1
+        self.equip_hover = None
+        self._sync_battle()
+        self._write()
+        self._msg(f"已卸下 {item.get('name', '')}")
+
     def _action_sell(self, index: int) -> None:
         if self.tab != "equip":
             return
@@ -1261,6 +1378,47 @@ class Backpack:
         self.equip_hover = None
         self._write()
         self._clear_msg()
+
+    def _action_sell_same(self, index: int) -> None:
+        """一键出售背包内与指定件同品质的全部装备（装备槽不受影响）。
+
+        二次确认：首按只统计并提示，同格再按才执行；换格/换页签取消。
+        """
+        if self.tab != "equip":
+            return
+        item = self._item(index)
+        if item is None:
+            return
+        quality = quality_key(item.get("quality"))
+        pending = self._sell_same_pending
+        if pending is None or pending[0] != quality or pending[1] != index:
+            # 首按：统计预览，不落账。
+            hits = [it for it in self._inv()
+                    if quality_key(it.get("quality")) == quality]
+            total = sum(sell_price(it) for it in hits)
+            self._sell_same_pending = (quality, index)
+            self._msg(f"将出售 {len(hits)} 件·{quality} 共 {total} 魂"
+                      f"——再按一次确认")
+            return
+        self._sell_same_pending = None
+        inv = self._inv()
+        hits = [it for it in inv
+                if quality_key(it.get("quality")) == quality]
+        if not hits:
+            self._msg("没有可出售的同品质装备")
+            return
+        total = sum(sell_price(it) for it in hits)
+        for it in hits:
+            inv.remove(it)
+        data = self._data()
+        data["soul"] = int(data.get("soul", 0)) + total
+        data["myscore"] = int(data.get("myscore", 0)) + total
+        self._set_selected(min(index, max(0, len(inv) - 1)))
+        self.menu_slot = -1
+        self.hover = -1
+        self.equip_hover = None
+        self._write()
+        self._msg(f"出售 {len(hits)} 件·{quality}，+{total} 魂")
 
     def _action_give(self, index: int) -> None:
         if self.tab != "equip":

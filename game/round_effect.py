@@ -1,10 +1,9 @@
 """Optional SWF attachment for the first phase of Tang's water burst."""
-import hashlib
-import json
 import os
-from pathlib import Path
 
 import pygame
+
+from .effect_registry import EFFECTS, read_frames
 
 
 class RoundEffect:
@@ -15,18 +14,8 @@ class RoundEffect:
         if not folder:
             return
         try:
-            root = Path(folder)
-            meta = json.loads((root / "meta.json").read_bytes())
-            frames = {}
-            for frame in range(10, 43):
-                item = meta[str(frame)]
-                path = root / "attachments" / f"{frame}.png"
-                if hashlib.sha256(path.read_bytes()).hexdigest() != item["sha256"]:
-                    raise ValueError(f"Bad attachment {frame}")
-                image = pygame.image.load(str(path))
-                if list(image.get_size()) != item["size"]:
-                    raise ValueError(f"Bad dimensions {frame}")
-                x, y = map(float, item["pivot"])
+            frames = read_frames(folder, EFFECTS["round_mc"].manifest)
+            for frame, (image, (x, y)) in frames.items():
                 frames[frame] = (image, pygame.transform.flip(image, True, False), x, y)
             self.frames = frames
         except (OSError, ValueError, KeyError, TypeError, pygame.error) as exc:
@@ -47,4 +36,4 @@ class RoundEffect:
 
 
 def load_round_effect():
-    return RoundEffect(os.environ.get("ZMXY_ROUND_MC"))
+    return RoundEffect(os.environ.get(EFFECTS["round_mc"].switch))

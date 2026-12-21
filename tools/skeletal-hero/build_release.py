@@ -224,6 +224,8 @@ def cmd_build(args):
                            or any(not w.startswith("monster/")
                                   for w in args.withdraw or ()))):
         raise SystemExit("Dual slim requires --tang and --trial; hero withdrawals unsupported")
+    if args.effects and (not args.monster_trim or args.withdraw):
+        raise SystemExit("--effects requires --monster-trim without withdrawals")
     if args.six and not args.tang:
         raise SystemExit("--six requires dual hero trial")
     if args.monster_trim and (not args.tang or args.six):
@@ -395,6 +397,10 @@ def _build(args, variant, actions, withdrawn, approval_hash,
     meta["dirty"] = bool(subprocess.run(
         ["git", "status", "--porcelain"], cwd=ROOT,
         capture_output=True, text=True).stdout.strip())
+    if args.effects:
+        sys.path.insert(0, str(ROOT))
+        from tools.effect_bundle import stage_effects
+        meta["effects"] = stage_effects(STASH / "jobs", payload / "effects")
     (payload / "release.json").write_text(json.dumps(meta, indent=2), encoding="utf8")
 
     cmd = [sys.executable, "-m", "PyInstaller", "--windowed", "--log-level", "WARN",
@@ -464,6 +470,8 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("mode", choices=("check", "build"))
     p.add_argument("--six", action="store_true", help="P8 six-monster-action trial, retain PNGs")
+    p.add_argument("--effects", action="store_true",
+                   help="Bundle all approved Tang effects with legacy fallback")
     p.add_argument("--monster-trim", action="store_true",
                    help="P8.4 slim candidate: all approved monster rigs + trim their PNGs")
     p.add_argument("--tang", type=Path, help="Tang source build for dual slim")
